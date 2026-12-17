@@ -1,0 +1,9 @@
+*.db
+*.tar.gz
+.env
+/data/
+/config/
+/target/
+trackers.yml
+CLAUDE.md
+LOCAL.md

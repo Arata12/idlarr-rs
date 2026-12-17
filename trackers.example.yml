@@ -1,0 +1,30 @@
+defaults:
+  inactivity_days: 30
+  alert_at_pct: 0.65
+  timezone: UTC
+  check_hour: 9
+  alive_push_days: 0
+  theme: slate
+  status_url: ''
+  backup_keep: 14
+  discreet_all: false
+trackers: []
+
+# Example entry:
+#   - id: example
+#     name: Example
+#     url: https://example.org/
+#     host: ''
+#     inactivity_days: 30
+#     verified: false
+#     immune: false
+#     immune_reason: ''
+#     snooze_until: ''
+#     alert_at_pct: 0.65
+#     notes: ''
+#     software: ''
+#     auth_sel: ''
+#     discreet: false
+#     alias: ''
+#     announce_urls: []
+#     activity_mode: login # login | download | either | both

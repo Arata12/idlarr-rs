@@ -1,0 +1,19 @@
+services:
+  idlarr:
+    build:
+      context: .
+      args:
+        PUID: "${PUID:-1001}"
+    container_name: idlarr
+    restart: unless-stopped
+    ports:
+      - "8099:8080"
+    volumes:
+      - ./data:/data
+      - ./config:/config
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: "${TZ:-UTC}"
+      STATUS_URL: "${STATUS_URL:-}"

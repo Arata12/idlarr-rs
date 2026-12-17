@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Idlarr-rs - Sign in</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=Martian+Mono:wght@400;500&family=Familjen+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+ :root{
+      /* Written at render time, same as the status page: the login screen is
+         the first thing a themed install shows. */
+      __THEME__
+      --disp:'Bricolage Grotesque',system-ui,sans-serif;
+   --mono:'Martian Mono',ui-monospace,monospace;
+   --body:'Familjen Grotesk',system-ui,sans-serif}
+ *{box-sizing:border-box}
+ /* The centring and the glow go on BODY ONLY. Applied to `html` as well, html
+    became a flex container, which made body a flex ITEM -- so body shrank to
+    the width of the form and painted its own copy of the gradient inside that
+    narrow box. It showed as a lighter vertical band down the middle of the
+    page, the exact width of the sign-in card. */
+ html{height:100%}
+ body{margin:0;min-height:100%;background:var(--bg);color:var(--fg);
+   font-family:var(--body);font-size:14px;display:flex;
+   -webkit-font-smoothing:antialiased;
+   background-image:radial-gradient(90% 60% at 50% 0%,var(--glow2),transparent 60%);
+   align-items:center;justify-content:center}
+ form{background:var(--head);border:1px solid var(--line2);border-radius:14px;
+   padding:28px;width:320px}
+ h1{font-family:var(--disp);font-size:23px;font-weight:800;letter-spacing:-.03em;
+   margin:0 0 22px}
+ h1 b{color:var(--accent);font-weight:800}
+ /* Body face, like every other uppercase label in the app. Mono is for
+    numerals and machine data. */
+ label{display:block;font-family:var(--body);font-weight:600;color:var(--dim);font-size:11px;
+   letter-spacing:.13em;text-transform:uppercase;margin:0 0 6px}
+ input{width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:8px;
+   color:var(--fg);padding:9px 11px;font-family:var(--mono);font-weight:500;
+   font-size:12.5px;margin-bottom:14px}
+ input:focus{outline:none;border-color:var(--accent)}
+ /* Same metrics as the status page's + Add tracker button. */
+ button{width:100%;height:40px;background:var(--accent);border:0;border-radius:8px;
+   color:var(--onaccent);font-family:var(--mono);font-weight:600;font-size:10px;
+   letter-spacing:.11em;text-transform:uppercase;cursor:pointer;transition:filter .15s}
+ button:hover{filter:brightness(1.12)}
+ .err{color:var(--bad);font-size:12px;min-height:16px;margin:10px 0 0;text-align:center}
+</style></head><body>
+<form id="f" method="post" action="/login" autocomplete="on">
+  <h1>idl<b>a</b>rr-rs</h1>
+  <label for="u">username</label><input id="u" name="username" type="text" autocomplete="username" autofocus>
+  <label for="p">password</label>
+  <input id="p" name="password" type="password" autocomplete="current-password">
+  <button type="submit">Sign in</button>
+  <p class="err" id="e">__ERR__</p>
+</form>
+</body></html>

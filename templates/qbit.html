@@ -1,0 +1,13 @@
+<section id="s-qbit">
+<h4>qBittorrent</h4>
+<p class="sub">Connect to your WebUI to read torrent activity. Idlarr saves only announce hostnames. Credentials and the latest matched torrent name are stored in the database and its backups.</p>
+<div class="row"><div class="lbl"><b>WebUI URL</b><span>Include the port and any reverse proxy path.</span></div><div class="ctl2"><input id="qbUrl" value="__QB_URL__" placeholder="http://…"></div></div>
+<div class="row"><div class="lbl"><b>Username</b><span>Leave both credentials empty if the WebUI allows access from this subnet.</span></div><div class="ctl2"><input id="qbUser" autocomplete="off" value="__QB_USER__"></div></div>
+<div class="row"><div class="lbl"><b>Password</b><span>Leave blank to keep a saved password.</span></div><div class="ctl2"><input id="qbPass" type="password" autocomplete="new-password" placeholder="__QB_HINT__"></div></div>
+<div class="improt"><label><input id="qbClear" type="checkbox"> Clear password</label><label><input id="qbOn" type="checkbox" __QB_ON__> Automatic sync</label></div>
+<div class="row"><div class="lbl"><b>Sync interval</b><span>Minutes between automatic checks. The daily check also syncs when enabled.</span></div><div class="ctl2"><input id="qbMinutes" type="number" min="1" value="__QB_MIN__"></div></div>
+<div class="row"><div class="lbl"><b>Connection</b><span>Test these settings, then save before discovery or sync.</span></div><div class="ctl2"><button class="lk" id="qbTest">Test</button><button class="lk pri" id="qbSave">Save</button></div></div>
+<div class="row"><div class="lbl"><b>Announce hosts</b><span id="qbLast">__QB_LAST__</span></div><div class="ctl2"><button class="lk" id="qbFind">Discover</button><button class="lk" id="qbSync">Sync now</button></div></div>
+<p id="qbMessage" class="e" role="status"></p>
+<div id="qbList"></div>
+</section>

@@ -1,0 +1,1555 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Martian+Mono:wght@400;500;600;700&family=Familjen+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    /* The palette is written here at render time from THEMES[theme()], so the
+       FIRST paint is already the right theme. Applied by script instead, every
+       load would flash the default first. */
+    __THEME__
+    /* One column template drives the header labels and every row, at every
+       width. Two layout models (table on desktop, grid on mobile) is what let
+       the two drift apart. */
+    --cols:14px 232px 92px 104px 1fr;
+    /* Every button in the settings panel is this wide. The value is what
+       Regenerate already was: one of a PAIR inside the 200px control column
+       with a 6px gap between them, so (200 - 6) / 2. Two of them still fill
+       that column exactly, and one no longer stretches across it. Before this,
+       a button's width depended on how many happened to share its row, so Save
+       was 200, Preview was 97 and Add was as wide as the word. */
+    --btn:97px;
+    /* Three faces, three jobs: names carry weight, numbers stay tabular, and
+       everything else has to read at 9px. Mixing them was the point. */
+    --disp:'Bricolage Grotesque',system-ui,sans-serif;
+    --mono:'Martian Mono',ui-monospace,monospace;
+    --body:'Familjen Grotesk',system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  /* The glow belongs to ONE element. On html and body both it was painted
+     twice, at double the intended opacity. */
+  html{background:var(--bg)}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font-family:var(--body);font-size:14px;-webkit-font-smoothing:antialiased;
+    -moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;
+    background-image:radial-gradient(120% 80% at 50% -10%,var(--glow),transparent 60%);
+    background-attachment:fixed}
+  .wrap{max-width:1160px;margin:0 auto;padding:28px 26px 90px}
+
+  /* Every band on the page is separated the same way: 22px, a hairline,
+     22px. Header / counts / table / footer. */
+  .bar{display:flex;align-items:center;gap:20px;padding-bottom:22px;
+    border-bottom:1px solid var(--line);flex-wrap:wrap}
+  /* line-height:1 keeps a 36px wordmark inside the 38px button row, so the
+     header does not grow. Without it the line box is ~43px and everything
+     shifts down. */
+  h1{font-family:var(--disp);font-size:36px;font-weight:800;letter-spacing:-.03em;
+    margin:0;line-height:1}
+  h1 b{color:var(--sig);font-weight:800}
+  /* Decorative. Generated in JS: jittered, but with no distinctive feature
+     anywhere, because a landmark is what lets the eye spot the loop. */
+  /* Owns the whole middle of the header now that the clock is gone. The fade
+     is tightened to 4%: across a much wider strip an 8% ramp ate a visible
+     chunk of trace at each end. */
+  .pulse{flex:1;min-width:120px;height:38px;position:relative;overflow:hidden;
+    -webkit-mask-image:linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent);
+    mask-image:linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent)}
+  /* 600%, not 200%: one tile is three screen-widths of trace, so the loop
+     runs 18 beats before it repeats while only ~6 are on screen at once.
+     translateX(-50%) is still exactly one tile. */
+  .pulse svg{position:absolute;left:0;top:0;height:38px;width:600%;animation:slide 18s linear infinite}
+  @keyframes slide{to{transform:translateX(-50%)}}
+  @media(prefers-reduced-motion:reduce){.pulse svg{animation:none}}
+  @media(max-width:760px){.pulse{display:none}}
+
+  .legend{display:grid;grid-template-columns:repeat(10,1fr);gap:1px;margin:22px 0 0;
+    background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .legend div{min-width:0;padding:13px 14px;background:var(--head)}
+  .legend .tot{--c:var(--fg);background:var(--drawer)}
+  /* A healthy install is nine zeros and one number. At full strength a red 0
+     under EXPIRED reads as an alarm; dimmed, color only appears where
+     something actually is in that state. */
+  .legend .zero{opacity:.34}
+  /* Filter handles. A selected cell carries its state color as an underline;
+     the rest step back, which is the same dimming a zero cell gets, so "not
+     shown right now" and "nothing here" read alike. */
+  .legend [data-f]{cursor:pointer;transition:background .15s,opacity .15s}
+  .legend [data-f]:hover{background:var(--drawer)}
+  .legend [data-f]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+  .legend.filtered [data-f]:not(.on):not(.tot){opacity:.45}
+  .legend .on{background:var(--drawer);box-shadow:inset 0 -2px 0 var(--c)}
+  .legend b{display:block;font-family:var(--mono);font-size:22px;font-weight:700;
+    color:var(--c);line-height:1;font-variant-numeric:tabular-nums}
+  /* Labels take the body face; Martian Mono keeps the numerals. Its slab
+     uppercase at .14em turned NOTIFICATIONS and LOGGED OUT into letter
+     soup — the same reason the state column moved off it. */
+  .legend span{font-family:var(--body);font-size:11px;letter-spacing:.13em;
+    text-transform:uppercase;color:var(--dim);display:block;margin-top:7px;font-weight:600}
+
+  /* Not a table layout. Rows are cards on a shared grid, so a row and its
+     drawer can butt together — border-spacing would have forced a gap between
+     every row pair, including a row and its own drawer. */
+  table,thead,tbody{display:block;width:100%}
+  table{margin-top:22px;padding-top:22px;border-top:1px solid var(--line)}
+  thead tr,tbody tr.row{display:grid;grid-template-columns:var(--cols);gap:18px;
+    align-items:center}
+  thead tr{padding:0 18px 9px;align-items:end}
+  thead th{font-family:var(--body);font-size:11px;letter-spacing:.15em;text-transform:uppercase;
+    color:var(--dim);text-align:center;padding:0;font-weight:600;
+    cursor:pointer;user-select:none;white-space:nowrap;min-width:0}
+  thead th:hover{color:var(--fg)}
+  /* `elapsed` is centered over its BAR, which starts 45px in, not over the
+     whole column — otherwise it sits noticeably left of what it names. */
+  thead th.mid{padding-left:45px}
+  thead th::after{content:'';display:inline-block;width:0;height:0;margin-left:6px;
+    vertical-align:2px;border-left:3.5px solid transparent;border-right:3.5px solid transparent;
+    opacity:.3;border-bottom:4px solid currentColor}
+  thead th[data-dir="desc"]::after{border-bottom:0;border-top:4px solid currentColor;opacity:1}
+  thead th[data-dir="asc"]::after{opacity:1}
+  thead th.nos{cursor:default} thead th.nos::after{display:none}
+
+  tbody tr.row{cursor:pointer;background:var(--head);border:1px solid var(--line);
+    border-radius:12px;padding:14px 18px;margin-bottom:7px;transition:border-color .2s}
+  tbody tr.row:hover{border-color:var(--line2)}
+  tbody tr.row.open{border-color:var(--line2);border-bottom-color:transparent;
+    border-radius:12px 12px 0 0;margin-bottom:0}
+  tbody tr.row.flash{animation:fl .9s ease}
+  @keyframes fl{0%,100%{background:var(--head)}18%{background:var(--glow2)}}
+  td{padding:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  td.s::after{content:'';display:block;width:8px;height:8px;border-radius:50%;
+    background:var(--c);box-shadow:0 0 12px var(--c)}
+  td.nm{line-height:1.2}
+  td.nm a{font-family:var(--disp);font-weight:700;font-size:16.5px;letter-spacing:-.012em;
+    color:var(--fg);text-decoration:none;border-bottom:1px solid transparent}
+  td.nm a:hover{color:var(--c);border-bottom-color:var(--c)}
+  td.nm .t{font-family:var(--disp);font-weight:700;font-size:16.5px;letter-spacing:-.012em;
+    display:block;overflow:hidden;text-overflow:ellipsis}
+  td.nm i{font-style:normal;color:var(--dim);font-size:11px;margin-left:7px;font-weight:400}
+  td.nm .note{display:inline-block;margin-left:7px;color:var(--dim);vertical-align:1px;
+    cursor:help}
+  td.nm .note:hover{color:var(--dim2)}
+  /* The span owns the `title`, but it is inline-block sized to exactly this
+     svg, so EVERY hover lands on the svg instead. An svg carrying no <title>
+     child of its own does not reliably surface an ancestor's HTML title, so
+     the tooltip was unreachable while being perfectly well formed. Letting
+     pointer events fall through puts the hover back on the element that has
+     the text. Reported on a BTN veto marker 2026-09-10. */
+  td.nm .note svg{display:block;pointer-events:none}
+  /* Distinct from the note marker on purpose: same size and position, but
+     coloured, because this one is something to act on rather than something
+     you wrote. */
+  td.nm .veto{display:inline-flex;vertical-align:middle;margin-left:5px;
+    color:var(--warn);cursor:help}
+  /* The loop: this tracker's own URL is the page being declined, so the link
+     on this row can never record a login. That is the one variant with
+     something to DO about it, so it is louder. */
+  td.nm .veto.loop{color:var(--critical)}
+  td.nm .veto svg{display:block;pointer-events:none}
+  /* A question mark, not the triangle: the triangle says "something was
+     declined", this says "you are being asked something". Same colour, since
+     both are things to act on. */
+  td.nm .blind{display:inline-flex;vertical-align:middle;margin-left:5px;
+    color:var(--warn);cursor:help}
+  td.nm .blind svg{display:block;pointer-events:none}
+  /* Muted: something you chose, so the quiet note colour rather than a warning. */
+  td.nm .muted{display:inline-flex;vertical-align:middle;margin-left:5px;
+    color:var(--dim);cursor:help}
+  td.nm .muted svg{display:block;pointer-events:none}
+  /* Rows open their drawer from the keyboard too, so focus has to be visible. */
+  tr.row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  /* !important because tr.row is display:grid, which a plain display:none
+     loses to on specificity. */
+  tr.row.off{display:none!important}
+  .nomatch{display:none;padding:26px 0 4px;text-align:center;color:var(--dim);
+    font-family:var(--body);font-size:13px}
+  .nomatch.show{display:block}
+  .nomatch .lk{margin-left:8px}
+  /* Stacked, not inline: the badge beside the software read as a second word
+     of it, and a long software name pushed the badge out of the column. */
+  td.nm .m2{display:flex;flex-direction:column;align-items:flex-start;gap:4px;
+    margin-top:3px;min-width:0}
+  .sw{font-family:var(--body);color:var(--dim);font-size:11px;letter-spacing:.1em;
+    text-transform:uppercase;font-weight:600}
+  td.st{font-family:var(--body);font-size:12.5px;letter-spacing:.13em;text-transform:uppercase;
+    color:var(--c);font-weight:700;white-space:normal;line-height:1.25}
+  td.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;
+    font-size:27px;font-weight:700;color:var(--c);line-height:1}
+  td.n small{display:block;font-size:10.5px;font-weight:500;color:var(--dim2);
+    letter-spacing:.06em;margin-top:5px}
+  /* Pushed off the countdown by the same gap that sits on its other side, so
+     the number reads as its own object rather than a label on the bar. */
+  td.el{padding-left:45px;position:relative;height:30px}
+  .meter{position:absolute;left:45px;right:0;bottom:0;height:4px;background:var(--line);
+    border-radius:2px;overflow:hidden}
+  .meter i{position:absolute;inset:0 auto 0 0;width:var(--p);background:var(--c);
+    border-radius:2px;opacity:.85}
+  .meter.none{opacity:.22}
+  .elm{position:absolute;top:0;right:0;font-family:var(--mono);font-weight:500;
+    font-size:10px;color:var(--dim)}
+  .q{font-family:var(--body);font-weight:600;font-size:9.5px;letter-spacing:.1em;color:var(--accent);
+    border:1px solid var(--sigdim);border-radius:20px;padding:2px 7px;font-weight:500;
+    text-transform:uppercase;white-space:nowrap}
+
+  tr.drawer{display:block;margin-bottom:7px}
+  /* white-space MUST be reset here. `td{white-space:nowrap}` above exists so a
+     long tracker name ellipsizes in its cell — but the drawer is a <td> too,
+     so it inherited nowrap and its prose (the empty-schedule and empty-history
+     messages are full sentences) ran out of its pane and across the next one.
+     Invisible below 760px, where the mobile block already sets normal. */
+  tr.drawer td{display:block;padding:0;background:var(--drawer);
+    white-space:normal;text-overflow:clip;
+    border:1px solid var(--line2);border-top:1px solid var(--line);
+    border-radius:0 0 12px 12px}
+  /* Controls gets the widest column because it is the only one holding text
+     you TYPE. The other two are fixed-shape output, a date beside a word, and
+     both had visible slack at 340px while Link and Notes truncated. */
+  .d{display:grid;grid-template-columns:minmax(0,460px) minmax(0,1fr) minmax(0,1fr);
+    gap:0}
+  .d>div{padding:20px 22px;border-right:1px solid var(--line);min-width:0;
+    overflow-wrap:anywhere}
+  .d>div:last-child{border-right:0}
+  @media(max-width:940px){.d{grid-template-columns:1fr}
+    .d>div{border-right:0;border-bottom:1px solid var(--line)}
+    .d>div:last-child{border-bottom:0}}
+  .dh{font-family:var(--body);font-size:11px;letter-spacing:.15em;text-transform:uppercase;
+    color:var(--dim);font-weight:600;margin-bottom:16px}
+  button{font-family:var(--mono);font-size:9.5px;font-weight:500;letter-spacing:.09em;
+    text-transform:uppercase;background:transparent;color:var(--dim2);
+    border:1px solid var(--line2);border-radius:7px;padding:8px 12px;cursor:pointer;transition:.15s}
+  button:hover{color:var(--fg);border-color:var(--dim)}
+  button:disabled{opacity:.35;cursor:not-allowed}
+  button.on{color:var(--accent);border-color:var(--accent);background:var(--onbg)}
+  button.arm{color:var(--expired);border-color:var(--expired);background:var(--armbg)}
+  button.danger:hover{color:var(--expired);border-color:var(--expired)}
+  .msg{font-size:10px;color:var(--dim);min-height:14px;margin-top:9px;letter-spacing:.03em}
+  /* The one-click question. It sits ABOVE the three panels, full width,
+     because it is the reason the row is in the state it is in and everything
+     under it is secondary until it is answered. */
+  .ask{margin:14px 16px 2px;padding:13px 16px;border:1px solid var(--warn);
+    background:var(--bannerwarn);border-radius:10px;font-family:var(--body)}
+  .ask b{display:block;font-size:14.5px;font-weight:600;color:var(--fg);margin-bottom:5px}
+  .ask p{margin:0 0 9px;font-size:13px;line-height:1.5;color:var(--dim2)}
+  /* NOT `.q`. That is the `unconfirmed` badge: uppercase, outlined, a pill.
+     The question was first given that class and rendered as one. */
+  .ask p.ques{color:var(--fg);font-weight:500}
+  .ask .c{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .ask .sub{margin:9px 0 0;font-size:11.5px;color:var(--dim)}
+  .ask .sub+.c{margin-top:9px}
+  .ask code{font-family:var(--mono);font-size:10.5px;color:var(--fg);background:var(--bg);
+    border:1px solid var(--line2);border-radius:5px;padding:2px 6px}
+  .ask a{color:var(--accent)}
+  .msg.bad{color:var(--critical)} .msg.good{color:var(--ok)} .msg.warn{color:var(--due)}
+  /* Controls are sized to their CONTENT and share a left edge. Stretching
+     each one to the column width put a three-digit day count in a 200px box. */
+  .a2 .r{display:flex;align-items:center;gap:10px;padding:8px 0;
+    border-bottom:1px solid var(--line)}
+  .a2 .r:last-child{border-bottom:0}
+  .a2 label{width:76px;flex:none;color:var(--dim2);font-family:var(--body);
+    font-size:13px;font-weight:500}
+  /* Controls pin to the right edge and share it; the hint floats left so a
+     three-digit day count and a date picker still line up. */
+  .a2 .c{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:6px}
+  .a2 .c input,.a2 .c select{background:var(--bg);border:1px solid var(--line2);
+    border-radius:7px;color:var(--fg);padding:6px 9px;font-family:var(--mono);
+    font-weight:500;font-size:12.5px}
+  .a2 .c input:focus,.a2 .c select:focus{outline:none;border-color:var(--sig)}
+  .a2 .c input:disabled{opacity:.4;cursor:not-allowed}
+  .a2 .w-num{width:76px;text-align:right}
+  select.w-num{text-align:left}
+  .a2 .w-date{width:142px}
+  .a2 .w-grow{flex:1;min-width:0}
+  .a2 .c em{font-style:normal;color:var(--dim);font-size:10px;white-space:nowrap;
+    order:-1;margin-right:auto;overflow:hidden;text-overflow:ellipsis}
+  .a2 .c em b{font-weight:400;color:var(--dim2)}
+  .a2 .lk.mini{padding:5px 8px;font-size:8px}
+  @media(max-width:940px){
+    .a2 label{width:66px}
+    /* Space is dearer than the hint on a phone. */
+    .a2 .c em{display:none}
+  }
+  .sched,.hist{font-family:var(--mono);font-size:11px}
+  .sched div,.hist div{display:flex;align-items:baseline;gap:14px;padding:6px 0;
+    border-bottom:1px solid var(--line)}
+  .sched div:last-child,.hist div:last-child{border-bottom:0}
+  /* 72px, not 58: CRITICAL measured ~55px in Martian Mono at .14em and sat
+     hard against the date. Labels are the body face here like everywhere
+     else — this rule and .hist em were missed in that sweep. */
+  .sched b{font-family:var(--body);font-size:10.5px;letter-spacing:.12em;
+    text-transform:uppercase;font-weight:600;color:var(--k);width:72px;flex:none}
+  .sched span,.hist span{color:var(--dim2)}
+  .sched em,.hist em{font-style:normal;margin-left:auto;color:var(--dim)}
+  .sched .past{opacity:.4}
+  .hist em{font-family:var(--body);font-size:10.5px;letter-spacing:.12em;
+    text-transform:uppercase;font-weight:600}
+  .hist em.hand{color:var(--accent)}
+
+  /* Was one dim 10px paragraph with middots doing the work of punctuation, so
+     five separate facts read as one run-on sentence. Each is its own line with
+     its trigger in a fixed-width label column. */
+  /* 15px, not 22: the last row carries a 7px bottom margin of its own, so
+     22 here would sit the rule 29px below it and break the rhythm. */
+  .foot{margin-top:15px;padding-top:22px;border-top:1px solid var(--line);
+    color:var(--dim2);font-size:12.5px;line-height:1.55}
+  .foot .fr{display:flex;gap:14px;padding:3px 0}
+  .foot .fr em{flex:none;width:126px;font-style:normal;font-family:var(--body);
+    font-weight:600;font-size:11px;letter-spacing:.13em;text-transform:uppercase;
+    color:var(--dim);padding-top:2px}
+  .foot b{color:var(--sig);font-weight:500}
+  @media(max-width:760px){.foot .fr{display:block}
+    .foot .fr em{display:block;width:auto;margin-bottom:1px}}
+  .empty{color:var(--dim);padding:50px 0;text-align:center;letter-spacing:.12em;text-transform:uppercase}
+
+  /* Mobile sort control — the <thead> is hidden below, so this drives the same
+     handlers by clicking the (still present) header cells programmatically. */
+  .msort{display:none;gap:6px;align-items:center}
+  .msort select,.msort button{font-family:var(--mono);font-size:9.5px;font-weight:500;
+    letter-spacing:.09em;text-transform:uppercase;background:var(--bg);color:var(--dim2);
+    border:1px solid var(--line2);border-radius:7px;padding:8px 10px}
+  .msort select{-webkit-appearance:none;appearance:none;padding-right:22px;
+    background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),
+      linear-gradient(135deg,var(--dim) 50%,transparent 50%);
+    background-position:calc(100% - 13px) 12px,calc(100% - 9px) 12px;
+    background-size:4px 4px,4px 4px;background-repeat:no-repeat}
+
+  /* ------------------------------------------------------------- mobile
+     table-layout:fixed plus px column widths sums wider than a phone, which
+     collapses the name column to nothing and overlaps the headers. Below this
+     breakpoint the table stops behaving like a table and each row becomes a
+     small card laid out on its own grid. */
+  @media(max-width:760px){
+    .wrap{padding:16px 12px 50px}
+    .bar{gap:10px}
+    h1{font-size:26px}
+    .msort{display:flex;margin-left:auto}
+    .legend{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:0}
+    .legend div{border-bottom:1px solid var(--line);min-width:0;padding:7px 9px}
+    .legend div:nth-child(5n){border-right:0}
+    .legend b{font-size:15px}
+    .legend span{font-size:8px;letter-spacing:.1em}
+
+    /* Same card, fewer tracks: the columns sum wider than a phone, so the
+       countdown moves beside the name and the trace spans the full width. */
+    thead{display:none}
+    tbody tr.row{grid-template-columns:1fr auto;
+      grid-template-areas:"nm n" "st n" "el el";
+      gap:4px 12px;align-items:baseline;padding:12px 14px 11px 14px;
+      border-left:3px solid var(--c);border-radius:10px}
+    tbody tr.row.open{border-radius:10px 10px 0 0}
+    td{white-space:normal}
+    td.s{display:none}
+    td.nm{grid-area:nm}
+    td.nm a,td.nm .t{font-size:15.5px}
+    td.st{grid-area:st;font-size:11px}
+    td.n{grid-area:n;font-size:29px;align-self:center}
+    td.el{grid-area:el;margin-top:10px;padding-left:0}
+    .meter{left:0}
+    .d{grid-template-columns:1fr}
+    tr.drawer td{border-radius:0 0 10px 10px}
+      .foot{font-size:9.5px}
+  }
+  /* Rounded like every other container, and readable: 12px was smaller than
+     the body text it interrupts. The color is stated rather than inherited,
+     so the message cannot pick one up from whatever encloses it. */
+  .banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0 0;
+    padding:13px 16px;border:1px solid var(--critical);background:var(--bannerbg);
+    border-radius:12px;font-size:13.5px;line-height:1.5;color:var(--fg)}
+  .banner b{color:var(--critical);letter-spacing:.04em}
+  /* Amber, not red. An out-of-date script is a thing to fix today, not a
+     security hole, and using the same color for both teaches you to ignore it. */
+  .banner.warn{border-color:var(--warn);background:var(--bannerwarn)}
+  .banner.warn b{color:var(--warn)}
+  .banner .sp{margin-left:auto;display:flex;gap:7px}
+  /* Used on BOTH <button> and <a>. A bare button{} rule elsewhere sets
+     uppercase/9px/bold, which anchors never inherit — so every .lk must state
+     its own metrics or the two render as different controls side by side.
+     inline-flex + line-height is what makes their heights match. */
+  .lk{display:inline-flex;align-items:center;justify-content:center;
+    box-sizing:border-box;background:var(--bg);border:1px solid var(--line2);
+    border-radius:7px;color:var(--dim2);font-family:var(--mono);font-size:9.5px;
+    font-weight:500;letter-spacing:.09em;text-transform:uppercase;
+    line-height:1;padding:8px 12px;cursor:pointer;text-decoration:none;
+    white-space:nowrap;transition:.15s}
+  .lk:hover{border-color:var(--sigdim);color:var(--fg)}
+  .lk:disabled{opacity:.35;cursor:not-allowed}
+  .lk.pri{background:var(--sig);border-color:var(--sig);color:var(--onaccent);font-weight:600}
+  .modal{position:fixed;inset:0;background:var(--scrim);display:none;
+    align-items:center;justify-content:center;z-index:30}
+  .modal.on{display:flex}
+  .modal .box{background:var(--head);border:1px solid var(--line2);border-radius:14px;
+    padding:24px 26px;width:430px;max-width:92vw;box-shadow:0 24px 60px var(--shadow)}
+  .modal h3{margin:0 0 8px;font-family:var(--disp);font-weight:700;font-size:19px;
+    letter-spacing:-.01em;text-transform:none}
+  .modal .hint{color:var(--dim2);font-size:12.5px;margin:0 0 8px;line-height:1.5}
+  .modal .hint b{color:var(--warn);font-weight:600}
+  .modal label{display:block;color:var(--dim);font-family:var(--body);font-weight:600;
+    font-size:11px;letter-spacing:.13em;text-transform:uppercase;margin:14px 0 6px}
+  .modal input,.modal select{width:100%;background:var(--bg);border:1px solid var(--line2);
+    border-radius:8px;color:var(--fg);padding:9px 11px;font-family:var(--mono);
+    font-weight:500;font-size:12.5px}
+  .modal input::placeholder{color:var(--dim)}
+  .modal input:focus,.modal select:focus{outline:none;border-color:var(--sig)}
+  .modal .rowb{display:flex;gap:8px;margin-top:22px;padding-top:18px;
+    border-top:1px solid var(--line)}
+  /* Buttons size to their content now, so the import prompt can hold the left
+     of the row. flex:1 stretched two words across half the dialog each. */
+  .modal .rowb button{padding:9px 14px;font-family:var(--mono);font-weight:500;
+    font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;cursor:pointer}
+  .modal .rowb .alt{margin-right:auto;font-size:12px;color:var(--dim);
+    align-self:center;line-height:1.35}
+  .modal .rowb .alt a{color:var(--sig);cursor:pointer;text-decoration:none;
+    border-bottom:1px solid var(--sigdim);white-space:nowrap}
+  .modal .rowb .alt a:hover{border-bottom-color:var(--sig)}
+  .modal .e{color:var(--critical);font-size:11.5px;min-height:15px;margin:7px 0 0}
+  .modal .box.wide{width:410px}
+  .modal .rowb button:disabled{opacity:.4;cursor:default}
+
+  .hbtn{display:flex;gap:9px;align-items:center}
+  .find input{box-sizing:border-box;width:190px;height:38px;padding:0 12px;
+    background:var(--head);border:1px solid var(--line2);border-radius:8px;
+    color:var(--fg);font-family:var(--body);font-size:13px;transition:border-color .15s}
+  .find input::placeholder{color:var(--dim)}
+  .find input:focus{outline:none;border-color:var(--sig)}
+  /* Creating a tracker is a list action, so it rides the header next to the
+     list — not two clicks deep under the cog. Filled, because it is the one
+     thing a new install has to do. */
+  .addbtn{background:var(--sig);color:var(--onaccent);border:0;border-radius:8px;
+    font-family:var(--mono);font-weight:600;font-size:10px;letter-spacing:.11em;
+    text-transform:uppercase;cursor:pointer;white-space:nowrap;transition:filter .15s;
+    /* height, not padding: the cog is a fixed 38px square, and matching two
+       controls by eye through padding drifts the moment the font metrics do. */
+    height:38px;padding:0 16px;display:inline-flex;align-items:center}
+  .addbtn:hover{filter:brightness(1.12)}
+  .gear{width:38px;height:38px;padding:0;border-radius:8px;background:var(--head);
+    border:1px solid var(--line2);color:var(--dim2);cursor:pointer;font-size:17px;
+    line-height:1;display:grid;place-items:center;
+    transition:color .15s,border-color .15s,transform .3s}
+  .gear:hover{color:var(--sig);border-color:var(--sigdim);transform:rotate(40deg)}
+  /* Same 38px square as the cog. Stroked icon rather than a glyph, because no
+     unicode logout character sits on the same optical weight as the others. */
+  .signout{width:38px;height:38px;padding:0;border-radius:8px;background:var(--head);
+    border:1px solid var(--line2);color:var(--dim2);cursor:pointer;
+    display:grid;place-items:center;transition:color .15s,border-color .15s}
+  .signout:hover{color:var(--sig);border-color:var(--sigdim)}
+  .signout svg{display:block;transition:transform .18s}
+  .signout:hover svg{transform:translateX(2px)}
+
+  .sheet{position:fixed;inset:0;background:var(--scrim);display:none;z-index:40;
+    align-items:center;justify-content:center}
+  .sheet.on{display:flex}
+  /* Grid, not flex, so the close button can span the full width above BOTH
+     the nav and the pane without wrapping them in another element. Source
+     order is close / nav / pane, so auto-placement puts nav and pane in row 2
+     on their own. */
+  /* 14px, the same as `.modal .box` and the login form, which carry an
+     identical background and border. overflow:hidden is load-bearing here and
+     not just tidiness: nav and the close bar paint their own backgrounds right
+     into the corners, so without it they square off the radius. */
+  .sheet .win{background:var(--head);border:1px solid var(--line2);position:relative;
+    border-radius:14px;
+    width:min(790px,94vw);height:min(584px,88vh);overflow:hidden;
+    display:grid;grid-template-columns:180px 1fr;grid-template-rows:auto 1fr}
+  .sheet nav{width:180px;border-right:1px solid var(--line);background:var(--bg);
+    padding:14px 0;flex:none}
+  .sheet nav button{display:block;width:100%;text-align:left;background:none;
+    border:0;border-left:2px solid transparent;color:var(--dim);font-family:var(--body);
+    font-weight:600;font-size:12px;letter-spacing:.13em;text-transform:uppercase;
+    padding:12px 20px;cursor:pointer}
+  .sheet nav button:hover{color:var(--fg)}
+  .sheet nav button.on{color:var(--fg);background:var(--head)}
+  .sheet .pane{flex:1;overflow:auto;padding:20px 22px}
+  .sheet .pane section{display:none}
+  .sheet .pane section.on{display:block}
+  /* Section titles are names, not labels: uppercase micro-tracking made
+     "General" read as a form field rather than the heading above one. */
+  .sheet h4{margin:0 0 6px;font-family:var(--disp);font-weight:700;font-size:19px;
+    letter-spacing:-.01em;text-transform:none}
+  .sheet .sub{color:var(--dim2);font-size:13px;margin:0 0 20px;line-height:1.55}
+  /* Command chips in help text: kept whole (never break mid-token) and set off
+     from prose, so when one wraps to its own line it reads as a called-out
+     command rather than a stray fragment. */
+  .sheet code,.sheet .sub code,.sheet .lbl code,.banner code{font-family:var(--mono);
+    font-size:.92em;background:var(--bg);border:1px solid var(--line2);
+    border-radius:3px;padding:1px 5px;white-space:nowrap;color:var(--fg)}
+  .sheet .row{display:flex;align-items:center;gap:14px;padding:12px 0;
+    border-bottom:1px solid var(--line)}
+  .sheet .row:last-child{border-bottom:0}
+  .sheet .row .lbl{flex:1;min-width:0}
+  /* DIRECT child only. As `.lbl b` it also matched any <b> inside the help
+     text below the label, turning an emphasised phrase into a second
+     block-level 14.5px heading mid-sentence — so "…<b>nothing due</b> means…"
+     rendered as three broken lines. The Install row's "<b>status page URL</b>"
+     had the same fault. */
+  .sheet .row .lbl>b{display:block;font-weight:600;font-size:14.5px;color:var(--fg)}
+  .sheet .row .lbl span b{color:var(--dim2);font-weight:600}
+  .sheet .row .lbl span{color:var(--dim);font-size:12.5px;line-height:1.5;
+    display:block;margin-top:2px}
+  .sheet .row .val{font-family:var(--mono);font-weight:500;font-size:12.5px;color:var(--dim2)}
+  .sheet .row .val.on{color:var(--ok)}
+  .sheet .row .val.off{color:var(--critical)}
+  .sheet input,.sheet select{background:var(--bg);border:1px solid var(--line2);
+    border-radius:8px;color:var(--fg);padding:8px 11px;font-family:var(--mono);
+    font-weight:500;font-size:12.5px}
+  .sheet input:focus,.sheet select:focus{outline:none;border-color:var(--sig)}
+  /* ONE fixed control column. Every control shares a left and right edge;
+     letting each size itself staggered them down the panel. */
+  .sheet .row .ctl2{width:200px;flex:none;display:flex;justify-content:flex-end;
+    gap:6px;align-items:center;
+    /* Recent activity stacks a timestamp over its outcome in this same
+       column, so the row has to wrap. */
+    flex-wrap:wrap}
+  .sheet .row .ctl2>input,.sheet .row .ctl2>select{width:100%}
+  .sheet .row .ctl2>.val{white-space:normal;text-align:right}
+  .sheet .act-d{width:100%;text-align:right;font-style:normal;color:var(--dim);
+    font-size:10.5px;margin-top:2px}
+  .sheet .act-d.due{color:var(--due)}
+  /* Buttons AND anchors: Download is an <a class="lk">, so a rule scoped to
+     `button` left it sized by its text beside a fixed-width Restore. */
+  .sheet .lk{width:var(--btn);flex:none}
+  /* Destination rows span the pane rather than sitting in the 200px control
+     column: a name, a masked URL and three buttons do not fit there, and the
+     URL is the part you need room to read. */
+  .ndlist{margin:0 0 16px;border-top:1px solid var(--line)}
+  .nd{display:flex;align-items:center;gap:9px;padding:10px 0;
+    border-bottom:1px solid var(--line)}
+  .nd-n{font-family:var(--body);font-weight:600;font-size:13px;color:var(--fg);
+    flex:none;min-width:88px}
+  .nd-u{font-family:var(--mono);font-size:10.5px;color:var(--dim);
+    flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .nd.off .nd-n,.nd.off .nd-u{opacity:.45}
+  .nd-src{font-family:var(--body);font-size:10.5px;letter-spacing:.1em;
+    text-transform:uppercase;color:var(--dim);flex:none}
+  /* A row whose control spans the pane instead of sitting in the 200px
+     column. An Apprise URL does not fit in 200px, and splitting the form
+     across two rows left the entire left half of one of them empty. */
+  .sheet .row.wide{flex-wrap:wrap}
+  .sheet .row.wide>.lbl{flex:1 0 100%}
+  .ndform{display:flex;gap:9px;align-items:center;width:100%;margin-top:11px}
+  .ndform input{min-width:0}
+  .ndform .f2{flex:2}
+  .ndform .f1{flex:1}
+  /* The key field shares its cell with the reveal button, so it may not take
+     the full width the way every other input in this column does. */
+  .sheet .row .ctl2>.keyf{width:auto;flex:1;min-width:0}
+  .sheet .row .ctl2>.ico{flex:none;padding:8px 9px}
+  .ico .i-hide{display:none}
+  .ico.on .i-show{display:none}
+  .ico.on .i-hide{display:inline}
+  .sheet .stack{margin:0 0 14px}
+  .sheet .stack input,.sheet .stack select{width:100%;margin-bottom:9px}
+  .sheet .e{color:var(--critical);font-size:12px;min-height:16px;margin:9px 0 0}
+  .sheet .e.good{color:var(--ok)}
+  /* Its own bar rather than floating in the corner. Absolutely positioned it
+     sat over the pane, so it landed on whatever control happened to be at the
+     top right and got harder to pick out the further you scrolled. The phone
+     layout already did this; it turned out to be the better answer at every
+     width. */
+  .xclose{grid-column:1/-1;display:flex;justify-content:flex-end;align-items:center;
+    background:var(--head);border:0;border-bottom:1px solid var(--line);
+    color:var(--dim);font-size:19px;cursor:pointer;line-height:1;
+    padding:8px 15px;z-index:2}
+  /* border-color is pinned, not inherited. The generic `button:hover` sets it
+     on every button, and .xclose has no outline, only a bottom border acting
+     as this bar's divider — so hovering lit that divider up and it read as a
+     stray bracket under the bar. */
+  .xclose:hover{color:var(--fg);border-color:var(--line)}
+  /* scrollbar-gutter reserves the track so content never sits under it; the
+     row's right padding is the fallback for engines without it. 10px was not
+     enough — desktop scrollbars run 15-17px, so "already configured" was still
+     clipped. */
+  .imlist{max-height:170px;overflow:auto;margin:2px 0 6px;scrollbar-gutter:stable}
+  .imlist:empty{display:none}
+  /* A grid, not a flex row. Flexed, each cell sized to its own text, so
+     TORRENT and USENET being different widths pushed the status column left
+     and right per row and nothing lined up. */
+  .imlist .r{display:grid;grid-template-columns:minmax(0,1fr) 62px 106px;gap:10px;
+    align-items:baseline;padding:5px 6px 5px 0;
+    border-bottom:1px solid var(--line);font-size:12px}
+  .imlist .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .imlist .sk{color:var(--dim);font-size:10px;white-space:nowrap;text-align:right}
+  .imlist .new{color:var(--ok);font-size:10px;white-space:nowrap;text-align:right}
+  .imlist .pr{color:var(--dim);font-size:9.5px;letter-spacing:.09em;
+    text-transform:uppercase;white-space:nowrap;font-family:var(--mono)}
+  .improt{display:flex;align-items:center;gap:16px;row-gap:10px;flex-wrap:wrap;
+    margin:2px 0 8px;font-size:12px;color:var(--dim2)}
+  .improt label{display:flex;align-items:center;gap:6px;cursor:pointer;
+    flex:none;white-space:nowrap}
+  .improt input{width:14px;height:14px;accent-color:var(--sig);cursor:pointer;
+    padding:0;margin:0}
+  /* Save owns the right edge of this row and matches the Save in General and
+     Sign-in. Those sit inside `.ctl2` and fill it via `ctl2>button{flex:1}`,
+     so "the same button" means the same WIDTH as that column, not just the
+     same class: flex:none alone left this one shrunk to its text while every
+     other Save on the panel was 200px. The value is the ctl2 width; the two
+     are stated separately, so keep them together if either moves.
+     Wrapping matters at phone width, where 200px plus three checkboxes does
+     not fit on one line. */
+  .improt button{margin-left:auto}
+  .impnote{color:var(--dim);font-size:11px;line-height:1.4;margin:0 0 10px;
+    font-family:var(--body)}
+  .impnote[hidden]{display:none}
+  /* Inherits every label and input rule from .improt, so it is the same
+     control at the same left edge. Only the Save button is extra. */
+  .improt label.off{opacity:.4;cursor:not-allowed}
+  .improt label.off input{cursor:not-allowed}
+  @media(max-width:760px){
+    .sheet .win{grid-template-columns:1fr;grid-template-rows:auto auto 1fr;
+      height:92vh}
+    /* Eight tabs don't fit at phone width, so the nav scrolls sideways here.
+       The × already sits in its own bar at every width, so nothing shares that
+       row and the tabs scroll freely underneath. */
+    .xclose{padding:9px 13px;font-size:20px}
+    .sheet nav{width:100%;display:flex;overflow-x:auto;padding:0;
+      border-right:0;border-bottom:1px solid var(--line)}
+    .sheet nav button{border-left:0;border-bottom:2px solid transparent;
+      white-space:nowrap;padding:12px 13px;width:auto}
+    .sheet nav button.on{border-left:0;border-bottom-color:var(--accent)}
+    .sheet .row{flex-wrap:wrap}
+    .sheet .row .ctl2{width:100%;justify-content:flex-start}
+    .improt button{margin-left:0}
+    .banner .sp{margin-left:0;width:100%}
+    .addbtn{height:34px;padding:0 12px;font-size:9px}
+    /* Here, not in the first phone block: that one sits ABOVE the base
+       .find rule in the source, and at equal specificity the later rule
+       wins, so the box stayed 190px wide on a phone. */
+    .find{order:9;flex:1 1 100%}
+    .find input{width:100%;height:34px}
+    .gear{width:34px;height:34px;font-size:15px}
+  }
+
+  .modal .box{max-height:90vh;overflow:auto}
+  .sheet nav{overflow:auto}
+  .qbCard{padding:16px 0;border-top:1px solid var(--line2);font-size:13px;overflow-wrap:anywhere}
+  .qbCard p,.qbInfo{font-size:12px;color:var(--dim2);line-height:1.6;overflow-wrap:anywhere}
+  .qbCard input,.qbCard select{width:100%;margin:4px 0}
+  .qbFields:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:4px}
+  .qbFields>*{min-width:0}
+  .qbCard button{margin-top:6px}
+  .sheet [hidden]{display:none!important}
+  .d .c{flex-wrap:wrap}
+</style></head><body><div class="wrap">
+
+<div class="bar"><h1>idl<b>a</b>rr-rs</h1>
+  <div class="pulse" id="pulse"></div>
+  <div class="find"><input id="q" type="search" placeholder="Find a tracker" aria-label="find a tracker"
+    autocomplete="off" spellcheck="false" title="Press / to jump here"></div>
+  <div class="msort"><select id="msf" aria-label="sort by">
+    <option value="st">state</option><option value="nm">tracker</option>
+    <option value="left">left</option><option value="el">elapsed</option>
+  </select><button id="msd" aria-label="reverse sort">&#8645;</button></div>
+  <div class="hbtn"><button class="addbtn" id="addtrk">+ Add tracker</button><button class="gear" id="gear" title="settings" aria-label="settings">&#9881;</button>__SIGNOUT__</div></div>
+__BANNER__
+<div class="legend">__LEGEND__</div>
+
+<table>
+<thead><tr><th class="nos"></th>
+<th data-k="nm" data-t="s">tracker</th>
+<th data-k="st" data-t="n">state</th>
+<th data-k="left" data-t="n">left</th>
+<th data-k="el" data-t="n" class="mid">elapsed</th></tr></thead>
+<tbody>__ROWS__</tbody></table>
+<div class="nomatch" id="nomatch">No trackers match. <button class="lk" id="qclear">Show all</button></div>
+
+<div class="foot">
+  <div class="fr"><em>Click a row</em>for controls, the alert schedule and activity history</div>
+  <div class="fr"><em>Click a name</em>to open that tracker in a new tab</div>
+  <div class="fr"><em>Click a heading</em>to sort by it</div>
+  <div class="fr"><em>Click a count</em>to show only that state, again or the total to show all</div>
+  <div class="fr"><em>/</em>jumps to the search box, Esc clears it</div>
+  <div class="fr"><em>&#9998;</em>activity was marked by hand</div>
+  <div class="fr"><em>Countdowns</em>use logins, downloads, either or both, according to each tracker’s rules. No request is ever made to a tracker.</div>
+</div>
+</div>
+
+__SHEET__
+
+<div class="modal" id="tm"><div class="box">
+  <h3>Add tracker</h3>
+  <p class="hint">The limit starts at 30 days and stays <b>unconfirmed</b> until
+  you read that tracker's own rules page. A limit set too high is the one that
+  loses the account, so this errs short on purpose.</p>
+  <label for="tmn">name</label>
+  <input id="tmn" autocomplete="off" placeholder="Tracker name">
+  <label for="tmu">url</label>
+  <input id="tmu" autocomplete="off" placeholder="https://…">
+  <label for="tmi">id &mdash; ping and script id</label>
+  <input id="tmi" autocomplete="off" placeholder="derived from the name">
+  <label for="tmd">inactivity limit, in days</label>
+  <input id="tmd" type="text" inputmode="numeric" autocomplete="off" value="30">
+  <label for="tmMode">Count activity from</label>
+  <select id="tmMode"><option>login</option><option>download</option><option>either</option><option>both</option></select>
+  <label for="tmHosts">Announce hosts, comma separated</label>
+  <input id="tmHosts" autocomplete="off" placeholder="Only hostnames are saved">
+  <label for="tmo">notes</label>
+  <input id="tmo" autocomplete="off" placeholder="Account notes">
+  <div class="rowb">
+    <span class="alt">Have Prowlarr/Jackett? <a id="tmimp">Import</a></span>
+    <button class="lk" id="tmcancel">Cancel</button>
+    <button class="lk pri" id="tmsave">Add</button></div>
+  <p class="e" id="tme"></p>
+</div></div>
+
+<script>
+(function(){
+ const hostList=value=>value.split(',').map(x=>x.trim()).filter(Boolean);
+ const tb=document.querySelector('tbody');
+
+ const LABEL={ok:'days left',due:'days left',warn:'days left',critical:'days left',
+   expired:'days over',session:'re-auth',immune:'exempt',unknown:'no data',
+   snoozed:'days left'};
+ const RANK={expired:0,session:1,critical:2,warn:3,due:4,unknown:5,ok:6,snoozed:7,immune:8};
+
+ const SLBL={session:'logged out'};
+
+ const MUTE_SVG="<svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9.4 4.6A6 6 0 0 1 18 10c0 4 1.4 5.8 2 6.6M6.2 6.6A6 6 0 0 0 6 10c0 5-2 7-2 7h13\"/><path d=\"M10.3 20a1.9 1.9 0 0 0 3.4 0M3 3l18 18\"/></svg>";
+
+ const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify(b||{})}).then(async r=>{const d=await r.json().catch(()=>({}));
+   if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));return d;});
+
+ const ago=d=>d===null||d===undefined?'never':(d===0?'today':d+'d ago');
+ const fmt=n=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()+n);
+   return d.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});};
+
+ function schedule(d){
+   if(d.immune)return '<div><span>Exempt &mdash; no alert will ever fire.</span></div>';
+   if(d.days_left===null)
+     return '<div><span>No qualifying activity recorded, so there is no baseline to schedule from.</span></div>';
+   let out='';
+   for(const e of (d.schedule||[])){
+     const c='--'+e.rung;
+     if(e.never){out+='<div class="past"><b style="--k:var('+c+')">'+e.rung+'</b>'
+          +'<span>never fires at this limit</span></div>';continue;}
+     const past=e.in_days<=0;
+     out+='<div class="'+(past?'past':'')+'"><b style="--k:var('+c+')">'+e.rung+'</b>'
+        +'<span>'+fmt(e.in_days)+'</span><em>'+(past?'passed':'in '+e.in_days+'d')+'</em></div>';
+   }
+   return out;
+ }
+
+ function paint(tr,d){
+   tr.style.setProperty('--c','var(--'+d.state+')');
+   tr.querySelector('td.st').title=d.reason;
+   tr.dataset.st=RANK[d.state]; tr.dataset.state=d.state;
+   tr.dataset.left=d.days_left===null?'':d.days_left;
+   tr.dataset.lim=d.inactivity_days; tr.dataset.seen=d.days_since===null?'':d.days_since;
+   tr.dataset.immune=d.immune?'1':''; tr.dataset.verified=d.verified?'1':'';
+   tr.dataset.reason=d.immune_reason||'';
+   tr.dataset.el=d.days_since===null?'0':
+     Math.min(100,Math.max(0,d.days_since/Math.max(d.inactivity_days,1)*100)).toFixed(2);
+   tr.querySelector('td.st').textContent=d.immune&&d.immune_reason?d.immune_reason
+     :(d.label||SLBL[d.state]||d.state);
+
+   const bq=tr.querySelector('td.nm .blind'); if(bq&&!d.blind)bq.remove();
+
+   const vq=tr.querySelector('td.nm .veto'); if(vq&&d.immune)vq.remove();
+   const mq=tr.querySelector('td.nm .muted');
+   if(mq&&!d.muted)mq.remove();
+   if(!mq&&d.muted){const m=document.createElement('span');m.className='muted';
+     m.title="Alerts muted until this tracker's state changes. Open the row to unmute.";
+     m.innerHTML=MUTE_SVG;tr.querySelector('td.nm').insertBefore(m,tr.querySelector('td.nm .m2'));}
+
+   const big=(d.immune||d.days_left===null)?'\u2014':Math.abs(d.days_left);
+   tr.querySelector('td.n').innerHTML=big+'<small>'+(LABEL[d.state]||'')+'</small>';
+   tr.querySelector('.elm').textContent=ago(d.days_since)+' \u00b7 '+d.inactivity_days+'d';
+   const p=d.days_since===null?0:Math.min(100,Math.max(3,(1-d.days_left/d.inactivity_days)*100));
+   tr.querySelector('.meter i').style.setProperty('--p',(d.immune?0:p).toFixed(0)+'%');
+   tr.querySelector('.meter').classList.toggle('none',!!d.immune);
+   const q=tr.querySelector('.q');
+   if(q)q.style.display=(d.verified||d.immune)?'none':'';
+
+   const sw=tr.querySelector('.sw'); if(sw)sw.textContent=d.software||'';
+
+   const lnk=tr.querySelector('td.nm a');
+   if(lnk){if(d.url)lnk.href=d.url;else lnk.removeAttribute('href');}
+   tr.dataset.q=[d.id,d.name,d.url,d.host,d.software,d.notes,d.alias,...d.announce_urls].join(' ').toLowerCase();
+   const nm=tr.querySelector('td.nm'), had=nm.querySelector('.note');
+   const has=!!(d.notes||'').trim();
+   if(has&&!had){
+     const el=document.createElement('span');
+     el.className='note';
+     el.innerHTML='<svg width="11" height="11" viewBox="0 0 24 24" fill="none" '+
+       'stroke="currentColor" stroke-width="2.4" stroke-linecap="round" '+
+       'aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg>';
+     nm.insertBefore(el, nm.querySelector('.m2'));
+   }
+   if(had&&!has)had.remove();
+   const mark=nm.querySelector('.note');
+   if(mark)mark.title=d.notes||'';
+   tr.classList.remove('flash');void tr.offsetWidth;tr.classList.add('flash');
+   const current=[...tb.querySelectorAll('tr.row')].map(r=>JSON.parse(r.dataset.row));
+   retitle(current);
+   for(const [index,state] of Object.keys(RANK).entries()){
+     const chip=legendEl.children[index+1],n=current.filter(x=>x.state===state).length;
+     chip.querySelector('b').textContent=n;
+     chip.classList.toggle('zero',n===0);
+     if(n){chip.dataset.f=state;chip.setAttribute('role','button');chip.tabIndex=0;}
+     else{delete chip.dataset.f;chip.removeAttribute('role');chip.tabIndex=-1;if(fstate===state)fstate='';}
+   }
+ }
+
+ function drawer(tr){
+   const d=JSON.parse(tr.dataset.row), imm=!!d.immune;
+   const el=document.createElement('tr'); el.className='drawer';
+
+   const pctOpts=(sel)=>{let o='';
+     for(let v=40;v<=95;v++)o+='<option value="'+(v/100).toFixed(2)+'"'
+       +(Math.abs(sel-v/100)<0.001?' selected':'')+'>'+v+'%</option>';
+     return o;};
+
+   const bl=d.blind, pick=bl&&bl.cand&&bl.cand.length?bl.cand[0]:'';
+   const ask=!bl?'':'<div class="ask"><b>Idlarr can’t tell when you’re signed in to '
+    +hesc(d.name)+'</b>'
+    +(bl.sel
+      ?'<p>The element set for this tracker, <code>'+hesc(bl.sel)+'</code>, was not on '
+       +'the page on your last visit, '+hesc(bl.at||'')+'. Either you were signed out, '
+       +'or the site changed and it no longer matches.</p>'
+       +'<p class="ques">Were you signed in then?</p>'
+       +'<div class="c"><button class="lk pri byes">Yes, look again</button>'
+       +'<button class="lk bno">No, I was signed out</button></div>'
+       +'<p class="sub">Yes clears that element, and Idlarr looks for a new one on '
+       +'your next visit.</p>'
+      :pick
+      ?'<p>This site has no sign-out control the script can see. On your last visit, '
+       +hesc(bl.at||'')+', it found something that looks like it belongs to a '
+       +'signed-in member instead.</p><p class="ques">Were you signed in then?</p>'
+       +'<div class="c"><button class="lk pri byes">Yes, use it</button>'
+       +'<button class="lk bno">No, I was signed out</button></div>'
+       +'<p class="sub">It would watch for <code>'+hesc(pick)+'</code></p>'
+      :'<p>This site has no sign-out control the script can see, and on your last visit, '
+       +hesc(bl.at||'')+', nothing else on the page looked like it belongs to a '
+       +'signed-in member.</p><p class="sub">If you were signed in, put an element only a '
+       +'member sees in <b style="display:inline;font-size:inherit">Detect</b> below. '
+       +'<a href="https://github.com/Arata12/idlarr-rs/blob/main/docs/troubleshooting.md#a-row-says-cant-tell" target="_blank" '
+       +'rel="noopener">How to find one</a></p>'
+       +'<div class="c"><button class="lk bno">I was signed out</button></div>')
+    +'</div>';
+   el.innerHTML='<td colspan="5">'+ask+'<div class="d" style="--c:var(--'+d.state+')">'
+    +'<div><div class="dh">controls</div><div class="a2">'
+    +'<div class="r"><label>Limit</label><div class="c">'
+    +'<input class="lim w-num" type="text" inputmode="numeric" value="'
+    +d.inactivity_days+'"'+(imm?' disabled':'')+'><em>days</em></div></div>'
+    +'<div class="r"><label>Alert at</label><div class="c">'
+    +'<select class="pct w-num">'+pctOpts(d.alert_at_pct||0.65)+'</select>'
+    +'<em>of the limit before <b>due</b> fires</em></div></div>'
+    +'<div class="r"><label>Snooze</label><div class="c">'
+    +'<input class="snz w-date" type="date" value="'+hesc(d.snooze_until||'')+'">'
+    +'<button class="lk mini snzclr"'+(d.snooze_until?'':' style="display:none"')
+    +'>Clear</button></div></div>'
+
+    +'<div class="r"><label>Link</label><div class="c">'
+    +'<input class="url w-grow" value="'+hesc(d.url||'')
+    +'" placeholder="https://…"></div></div>'
+
+    +'<div class="r"><label>Detect</label><div class="c">'
+    +'<input class="sel w-grow" value="'+hesc(d.auth_sel||'')
+    +'" placeholder="automatic" title="Leave blank unless this site has no '
+    +'sign-out control. Otherwise: a CSS selector for something only a signed-in '
+    +'member sees."></div></div>'
+    +'<div class="r"><label>Activity</label><div class="c"><select data-field="activity_mode">'+
+       ['login','download','either','both'].map(m=>'<option'+(m===d.activity_mode?' selected':'')+'>'+m+'</option>').join('')+'</select></div></div>'
+    +[['host','Host',d.host],['software','Software',d.software],['announce_urls','Announces',d.announce_urls.join(', ')]].map(([field,label,value])=>
+       '<div class="r"><label>'+label+'</label><div class="c"><input class="w-grow" data-field="'+field+'" value="'+hesc(value)+'" placeholder="'+(field==='announce_urls'?'Comma-separated hosts':'')+'"></div></div>').join('')
+    +'<div class="r"><label>Notes</label><div class="c">'
+    +'<input class="nts w-grow" value="'+hesc(d.notes||'')
+    +'" placeholder="Account notes"></div></div>'
+    +'<div class="r"><label>State</label><div class="c">'
+    +'<button class="lk chk'+(d.verified?' pri':'')+'"'+(imm?' disabled':'')+'>'
+    +(d.verified?'✓ Confirmed':'Confirm')+'</button>'
+    +'<button class="lk imm'+(imm?' pri':'')+'">'+(imm?'● Immune':'Immune')+'</button>'
+    +'</div></div>'
+    +(imm?'<div class="r"><label>Reason</label><div class="c">'
+      +'<input class="rsn w-grow" value="'+hesc(d.immune_reason||'')
+      +'" placeholder="why immune? e.g. donated, elite class"></div></div>':'')
+
+    +'<div class="r"><label>Discreet</label><div class="c">'
+    +'<button class="lk dsc'+(d.discreet?' pri':'')+'"'
+    +((d.shown_as&&!d.discreet)?' disabled title="Every tracker is discreet: Settings, General"'
+      :' title="Keep this name and link out of notifications and the summary API"')
+    +'>'+(d.shown_as?'● On':'Off')+'</button></div></div>'
+    +(d.shown_as?'<div class="r"><label>Shown as</label><div class="c">'
+      +'<input class="als w-grow" maxlength="40" value="'+hesc(d.alias||'')
+      +'" placeholder="'+hesc(d.shown_as)+'" title="The name used in notifications '
+      +'and the summary API. Blank uses the placeholder."></div></div>':'')
+    +'<div class="r"><label>Actions</label><div class="c">'
+
+    +((d.alerting||d.muted)?'<button class="lk mute'+(d.muted?' pri':'')+'">'
+      +(d.muted?'Unmute':'Mute')+'</button>':'')
+    +'<button class="lk seen" data-kind="auth">Login</button><button class="lk seen" data-kind="download">Download</button>'
+    +'<button class="lk undo">Undo</button>'
+    +'<button class="lk del">Remove</button></div></div>'
+    +'</div><div class="msg"></div></div>'
+    +'<div><div class="dh">alert schedule</div><div class="sched">'+schedule(d)+'</div></div>'
+    +'<div><div class="dh">qBittorrent</div><p class="qbInfo">'+d.qbit_torrent_count+' torrents · '+hesc(d.qbit_last_torrent||'No match')+'<br>Last download · '+(d.last_download?hesc(new Date(d.last_download).toLocaleString())+' ('+hesc(d.download_source)+')':'never')+'</p>'
+    +'<div class="dh">activity history</div><div class="hist">'
+    +'<div><span>loading…</span></div></div></div></div></td>';
+   tr.after(el); tr.classList.add('open');
+
+   const msg=(t,c)=>{const m=el.querySelector('.msg');m.textContent=t;
+     m.className='msg '+(c||'');if(c==='good')setTimeout(()=>{if(m.textContent===t)m.textContent='';},4000);};
+   const refresh=row=>{tr.dataset.row=JSON.stringify(row);paint(tr,row);
+     const host=el.querySelector('[data-field="host"]');
+     if(host&&host!==document.activeElement)host.value=row.host||'';
+     el.querySelector('.sched').innerHTML=schedule(row);};
+
+   fetch('/api/history/'+d.id).then(r=>r.json()).then(rows=>{
+     el.querySelector('.hist').innerHTML=rows.length?rows.map(e=>
+       '<div><span>'+e.date+'</span><span style="opacity:.6">'+e.time+'</span>'
+       +'<em class="'+(e.source==='manual'?'hand':'')+'">'
+       +hesc(e.kind)+' · '+hesc(e.source)+'</em></div>').join('')
+       : '<div><span>No activity has ever been recorded.</span></div>';
+   }).catch(()=>{el.querySelector('.hist').innerHTML='<div><span>history unavailable</span></div>';});
+
+   const lim=el.querySelector('.lim');
+   if(lim){let orig=lim.value;
+     const commit=()=>{const v=parseInt(lim.value,10);
+       if(!Number.isFinite(v)||v<1||v>3650){msg('limit must be 1-3650 days','bad');lim.value=orig;return;}
+       if(String(v)===orig)return;
+       post('/api/limit/'+d.id,{inactivity_days:v}).then(r=>{orig=String(r.inactivity_days);
+         refresh(r);msg(r.verified?'saved':'saved, still unconfirmed','warn');})
+        .catch(e=>{msg(e.message,'bad');lim.value=orig;});};
+     lim.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();lim.blur();}
+       if(e.key==='Escape'){lim.value=orig;lim.blur();}});
+     lim.addEventListener('blur',commit);}
+
+   el.querySelector('.chk').addEventListener('click',function(){
+     if(this.disabled)return;
+     const cur=JSON.parse(tr.dataset.row).verified;
+     post('/api/limit/'+d.id,{verified:!cur}).then(r=>{
+       refresh(r);this.classList.toggle('pri',r.verified);
+       this.innerHTML=r.verified?'\u2713 Confirmed':'Confirm';
+       msg(r.verified?'confirmed':'confirmation cleared','good');}).catch(e=>msg(e.message,'bad'));});
+
+   el.querySelector('.imm').addEventListener('click',function(){
+     const next=!JSON.parse(tr.dataset.row).immune;
+     post('/api/limit/'+d.id,{immune:next}).then(r=>{refresh(r);
+       el.remove();tr.classList.remove('open');drawer(tr);
+       msg(next?'immune, it will never alert':'immunity cleared','good');})
+      .catch(e=>msg(e.message,'bad'));});
+
+   const rsn=el.querySelector('.rsn');
+   if(rsn){let last=rsn.value;
+     const save=()=>{if(rsn.value===last)return;
+       post('/api/limit/'+d.id,{immune_reason:rsn.value}).then(r=>{last=r.immune_reason;
+         refresh(r);msg('reason saved','good');}).catch(e=>{msg(e.message,'bad');rsn.value=last;});};
+     rsn.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();rsn.blur();}});
+     rsn.addEventListener('blur',save);}
+
+   el.querySelector('.dsc').addEventListener('click',function(){
+     if(this.disabled)return;
+     const next=!JSON.parse(tr.dataset.row).discreet;
+     post('/api/limit/'+d.id,{discreet:next}).then(r=>{refresh(r);
+       el.remove();tr.classList.remove('open');drawer(tr);})
+      .catch(e=>msg(e.message,'bad'));});
+   const als=el.querySelector('.als');
+   if(als){let last=als.value;
+     const save=()=>{if(als.value===last)return;
+       post('/api/limit/'+d.id,{alias:als.value}).then(r=>{last=r.alias;als.value=r.alias;
+         als.placeholder=r.shown_as||'';refresh(r);msg('shown as '+(r.shown_as||''),'good');})
+        .catch(e=>{msg(e.message,'bad');als.value=last;});};
+     als.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();als.blur();}});
+     als.addEventListener('blur',save);}
+
+   const snz=el.querySelector('.snz');
+   if(snz){let last=snz.value;
+     const save=()=>{if(snz.value===last)return;
+       post('/api/limit/'+d.id,{snooze_until:snz.value}).then(r=>{last=r.snooze_until||'';
+         refresh(r);paint(tr,r);
+         msg(r.snooze_until?('snoozed until '+r.snooze_until+', no alerts until then')
+                           :'snooze cleared','good');
+       }).catch(e=>{msg(e.message,'bad');snz.value=last;});};
+     snz.addEventListener('change',()=>{save();
+       const c=el.querySelector('.snzclr');
+       if(c)c.style.display=snz.value?'':'none';});
+     const clr=el.querySelector('.snzclr');
+     if(clr)clr.addEventListener('click',()=>{
+
+       snz.value='';clr.style.display='none';save();});}
+
+   const pct=el.querySelector('.pct');
+   if(pct){let last=pct.value;
+     pct.addEventListener('change',()=>{
+       post('/api/limit/'+d.id,{alert_at_pct:pct.value}).then(r=>{
+         last=String(r.alert_at_pct);refresh(r);paint(tr,r);
+         msg('alert threshold saved','good');
+       }).catch(e=>{msg(e.message,'bad');pct.value=last;});});}
+
+   const urlIn=el.querySelector('.url');
+   if(urlIn){let last=urlIn.value;
+     const save=()=>{if(urlIn.value===last)return;
+       post('/api/limit/'+d.id,{url:urlIn.value}).then(r=>{last=r.url||'';
+
+         refresh(r);paint(tr,r);msg('link saved','good');})
+        .catch(e=>{msg(e.message,'bad');urlIn.value=last;});};
+     urlIn.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();urlIn.blur();}});
+     urlIn.addEventListener('blur',save);}
+
+   const selIn=el.querySelector('.sel');
+   if(selIn){let last=selIn.value;
+     const save=()=>{const v=selIn.value.trim();if(v===last)return;
+
+       if(v){try{document.querySelector(v);}catch(_){
+         msg('that is not a valid CSS selector','bad');selIn.value=last;return;}}
+       post('/api/limit/'+d.id,{auth_sel:v}).then(r=>{last=r.auth_sel||'';
+         selIn.value=last;refresh(r);paint(tr,r);
+         const a=el.querySelector('.ask');if(a&&!r.blind)a.remove();
+         msg(last?'saved. The script picks it up within a minute of your next visit'
+                 :'cleared, back to automatic detection','good');})
+        .catch(e=>{msg(e.message,'bad');selIn.value=last;});};
+     selIn.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();selIn.blur();}});
+     selIn.addEventListener('blur',save);}
+
+   const answer=(which)=>post('/api/blind/'+d.id,{answer:which}).then(r=>{
+       refresh(r);paint(tr,r);
+       const a=el.querySelector('.ask');if(a)a.remove();
+       if(selIn)selIn.value=r.auth_sel||'';
+       msg(which!=='yes'
+         ?'nothing changed. Sign in there and it will ask again only if it still cannot tell'
+         :r.auth_sel
+         ?'using it. That visit now counts as a login. The script picks this up within a minute of your next visit'
+         :'cleared. That visit counts as a login, and the script looks again within a minute of your next visit',
+         'good');
+     }).catch(e=>msg(e.message,'bad'));
+   const byes=el.querySelector('.byes'); if(byes)byes.addEventListener('click',()=>answer('yes'));
+   const bno=el.querySelector('.bno'); if(bno)bno.addEventListener('click',()=>answer('no'));
+
+   const nts=el.querySelector('.nts');
+   if(nts){let last=nts.value;
+     const save=()=>{if(nts.value===last)return;
+       post('/api/limit/'+d.id,{notes:nts.value}).then(r=>{last=r.notes;
+
+         refresh(r);paint(tr,r);msg('notes saved','good');})
+        .catch(e=>{msg(e.message,'bad');nts.value=last;});};
+     nts.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();nts.blur();}});
+     nts.addEventListener('blur',save);}
+
+   el.querySelectorAll('[data-field]').forEach(input=>{
+     input.onchange=async()=>{
+       const key=input.dataset.field;
+       try{
+         const value=key==='announce_urls'?hostList(input.value):input.value;
+         const r=await post('/api/limit/'+d.id,{[key]:value});
+         input.value=key==='announce_urls'?r[key].join(', '):r[key];
+         refresh(r);msg('Saved','good');
+       }catch(e){msg(e.message,'bad');}
+     };
+   });
+   el.querySelectorAll('.seen').forEach(btn=>{
+     btn.onclick=async()=>{
+       const kind=btn.dataset.kind;
+       if(!confirm('Record a manual '+kind+' now?'))return;
+       try{
+         refresh(await post('/api/mark/'+d.id,{kind}));
+         el.remove();tr.classList.remove('open');drawer(tr);
+       }catch(e){msg(e.message,'bad');}
+     };
+   });
+
+   const muteBtn=el.querySelector('.mute');
+   if(muteBtn)muteBtn.addEventListener('click',()=>{
+     const on=!d.muted;
+     post('/api/mute/'+d.id,{mute:on}).then(r=>{refresh(r);paint(tr,r);
+       el.remove();tr.classList.remove('open');drawer(tr);
+       msg(on?'muted. No alerts until its state changes'
+             :'unmuted. It alerts again from the next daily check','good');})
+      .catch(e=>msg(e.message,'bad'));});
+
+   el.querySelector('.undo').addEventListener('click',()=>{
+     post('/api/unmark/'+d.id).then(res=>{
+       if(!res.removed){msg('no activity to undo','bad');return;}
+       refresh(res.row);el.remove();tr.classList.remove('open');drawer(tr);
+     }).catch(e=>msg(e.message,'bad'));});
+
+   const del=el.querySelector('.del');
+   del.addEventListener('click',()=>{
+     if(del.dataset.armed!=='1'){
+       del.dataset.armed='1'; del.textContent='confirm remove';
+       msg('removes it from trackers.yml, activity history is kept','warn');
+       setTimeout(()=>{if(del.dataset.armed==='1'){
+         del.dataset.armed=''; del.textContent='remove'; msg('');}},5000);
+       return;}
+     fetch('/api/tracker/'+d.id,{method:'DELETE'}).then(async r=>{
+       const j=await r.json().catch(()=>({}));
+       if(!r.ok)throw new Error(j.detail||('failed ('+r.status+')'));
+       location.reload();
+     }).catch(e=>msg(e.message,'bad'));});
+ }
+
+ const BASE_TITLE=document.title.replace(/^\(\d+\) /,'');
+ function retitle(rows){
+   const n=rows.filter(d=>d.alerting&&!d.muted).length;
+   document.title=(n?'('+n+') ':'')+BASE_TITLE;
+ }
+ setInterval(()=>{fetch('/api/status').then(r=>r.ok?r.json():null)
+   .then(rows=>{if(Array.isArray(rows))retitle(rows);}).catch(()=>{});},600000);
+
+ const legendEl=document.querySelector('.legend'),qin=document.getElementById('q'),
+       nom=document.getElementById('nomatch');
+ let fstate='';
+ try{fstate=sessionStorage.getItem('idl_f')||'';qin.value=sessionStorage.getItem('idl_q')||'';}catch(_){}
+ if(fstate&&!legendEl.querySelector('[data-f="'+fstate+'"]'))fstate='';
+ function applyFilter(){
+   const q=qin.value.trim().toLowerCase();let shown=0,any=false;
+   tb.querySelectorAll('tr.row').forEach(tr=>{any=true;
+     const ok=(!fstate||tr.dataset.state===fstate)&&(!q||(tr.dataset.q||'').includes(q));
+     if(!ok&&tr.classList.contains('open')){const nx=tr.nextElementSibling;
+       if(nx&&nx.classList.contains('drawer'))nx.remove();tr.classList.remove('open');}
+     tr.classList.toggle('off',!ok);if(ok)shown++;});
+   legendEl.classList.toggle('filtered',!!fstate);
+   legendEl.querySelectorAll('[data-f]:not(.tot)').forEach(c=>{
+     const on=c.dataset.f===fstate;c.classList.toggle('on',on);c.setAttribute('aria-pressed',on);});
+   nom.classList.toggle('show',any&&shown===0);
+   try{sessionStorage.setItem('idl_f',fstate);sessionStorage.setItem('idl_q',qin.value);}catch(_){}
+ }
+ legendEl.addEventListener('click',e=>{const c=e.target.closest('[data-f]');if(!c)return;
+   fstate=c.dataset.f===fstate?'':c.dataset.f;applyFilter();});
+ legendEl.addEventListener('keydown',e=>{
+   if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-f]')){e.preventDefault();e.target.click();}});
+ qin.addEventListener('input',applyFilter);
+ qin.addEventListener('keydown',e=>{if(e.key==='Escape'){qin.value='';applyFilter();qin.blur();}});
+ document.getElementById('qclear').addEventListener('click',()=>{fstate='';qin.value='';applyFilter();});
+
+ document.addEventListener('keydown',e=>{
+   if(e.key!=='/'||e.ctrlKey||e.metaKey||e.altKey)return;
+   const t=e.target;
+   if(t.closest&&t.closest('input,textarea,select,[contenteditable]'))return;
+   if(document.querySelector('.sheet.on,.modal.on'))return;
+   e.preventDefault();qin.focus();qin.select();});
+ applyFilter();
+
+ tb.addEventListener('keydown',e=>{
+   if((e.key==='Enter'||e.key===' ')&&e.target.matches('tr.row')){
+     e.preventDefault();e.target.click();}
+ });
+
+ new MutationObserver(ms=>ms.forEach(m=>{const t=m.target;
+   if(t.matches&&t.matches('tr.row'))t.setAttribute('aria-expanded',t.classList.contains('open'));}))
+   .observe(tb,{attributes:true,attributeFilter:['class'],subtree:true});
+
+ tb.addEventListener('click',e=>{
+   if(e.target.closest('a')||e.target.closest('.d'))return;
+   const tr=e.target.closest('tr.row'); if(!tr)return;
+   const nx=tr.nextElementSibling;
+   if(nx&&nx.classList.contains('drawer')){nx.remove();tr.classList.remove('open');return;}
+   drawer(tr);
+ });
+
+ document.querySelectorAll('th[data-k]').forEach(th=>{
+   th.addEventListener('click',()=>{
+     const k=th.dataset.k,num=th.dataset.t==='n';
+     const dir=th.dataset.dir==='asc'?'desc':'asc';
+     document.querySelectorAll('th[data-k]').forEach(o=>o.removeAttribute('data-dir'));
+     th.dataset.dir=dir;
+     tb.querySelectorAll('tr.drawer').forEach(x=>{
+       x.previousElementSibling.classList.remove('open');x.remove();});
+     [...tb.querySelectorAll('tr.row')].sort((a,b)=>{
+       let x=a.dataset[k],y=b.dataset[k];
+       if(num){ // blanks last always: "no data" must never outrank something expiring
+         const nx=x===''?null:+x,ny=y===''?null:+y;
+         if(nx===null&&ny===null)return 0;
+         if(nx===null)return 1;
+         if(ny===null)return -1;
+         return dir==='asc'?nx-ny:ny-nx;}
+       return dir==='asc'?x.localeCompare(y):y.localeCompare(x);
+     }).forEach(r=>tb.appendChild(r));
+   });
+ });
+
+ const msf=document.getElementById('msf'),msd=document.getElementById('msd');
+ const th4=k=>document.querySelector('th[data-k="'+k+'"]');
+ if(msf){
+   msf.addEventListener('change',()=>{const t=th4(msf.value);
+     if(t){t.removeAttribute('data-dir');t.click();}});
+   msd.addEventListener('click',()=>{const t=th4(msf.value);if(t)t.click();});
+ }
+
+ (function(){
+   const host=document.getElementById('pulse'); if(!host)return;
+   const MID=19,H=38,W=2160,N=18;      // 18 beats/tile, ~6 on screen at a time
+   let s=1337; const rnd=()=>{s=(s*1103515245+12345)&0x7fffffff;return s/0x7fffffff};
+
+   const b=(px)=>MID+2.2*Math.sin(2*Math.PI*3*px/W);
+   const rr=[]; for(let i=0;i<N;i++)rr.push(1+(rnd()-0.5)*0.44);
+   const k=W/rr.reduce((a,b2)=>a+b2,0);
+   let d='M0 '+MID,x=0;
+   const to=(nx,ny)=>{d+=' L'+nx.toFixed(1)+' '+ny.toFixed(1)};
+   for(let i=0;i<N;i++){
+     const start=x, span=rr[i]*k;
+
+     const amp=5+8*(0.5+0.5*Math.sin(2*Math.PI*2*i/N))+rnd()*2.2;
+     const tw=3.8+rnd()*4, pw=2.8+rnd()*2.4;
+     x+=10;to(x,b(x));
+     d+=' q 7 -'+pw.toFixed(1)+' 15 0'; x+=15;                      // P
+     x+=6;to(x,b(x)); x+=3;to(x,b(x)+2.5+rnd());                    // Q
+     x+=4;to(x,b(x)-amp);                                           // R
+     x+=4;to(x,b(x)+amp*0.45); x+=5;to(x,b(x)); x+=8;to(x,b(x));    // S
+     d+=' q 10 -'+tw.toFixed(1)+' 21 0'; x+=21;                     // T
+     x=start+span; to(x,b(x));                                      // diastole
+   }
+   to(W,MID);
+   const p=t=>'<path d="'+d+'"'+t+' fill="none" stroke="var(--sig)" '+
+             'stroke-width="1.4" stroke-linejoin="round" opacity=".85"/>';
+   host.innerHTML='<svg viewBox="0 0 '+(W*2)+' '+H+'" preserveAspectRatio="none" aria-hidden="true">'+
+     '<g>'+p('')+p(' transform="translate('+W+',0)"')+'</g></svg>';
+ })();
+
+ const ban=document.getElementById('ban');
+ if(ban){
+   if(localStorage.getItem('idl_authban')==='none')ban.style.display='none';
+   const bx=document.getElementById('banx');
+   if(bx)bx.addEventListener('click',()=>{
+     localStorage.setItem('idl_authban','none');ban.style.display='none';});
+ }
+
+ const st=document.getElementById('stale');
+ if(st){
+   const sv=st.dataset.v||'';
+   if(localStorage.getItem('idl_staleban')===sv)st.style.display='none';
+   const sx=document.getElementById('stalex');
+   if(sx)sx.addEventListener('click',()=>{
+     localStorage.setItem('idl_staleban',sv);st.style.display='none';});
+ }
+
+ const sheet=document.getElementById('sheet');
+ const ame=document.getElementById('ame');
+ const amm=document.getElementById('amm'),amc=document.getElementById('amc');
+ const openSheet=to=>{sheet.classList.add('on');
+   const nb=to&&sheet.querySelector('nav button[data-s="'+to+'"]'); if(nb)nb.click();
+   const f=sheet.querySelector('section.on input,section.on select'); if(f)f.focus();};
+
+ const eachField=(root,fn)=>root.querySelectorAll('input,select').forEach(fn);
+
+ const resetFields=root=>eachField(root,el=>{
+   if(el.type==='checkbox'||el.type==='radio')el.checked=el.defaultChecked;
+   else if(el.tagName==='SELECT')
+     Array.from(el.options).forEach(o=>{o.selected=o.defaultSelected;});
+   else el.value=el.defaultValue;});
+
+ const keepAsSaved=root=>eachField(root,el=>{
+   if(el.type==='checkbox'||el.type==='radio')el.defaultChecked=el.checked;
+   else if(el.tagName==='SELECT')
+     Array.from(el.options).forEach(o=>{o.defaultSelected=o.selected;});
+   else el.defaultValue=el.value;});
+
+ const THEMES=__THEMEDATA__;
+ const paintTheme=key=>{
+   const t=THEMES[key]; if(!t)return;
+   for(const k in t)document.documentElement.style.setProperty('--'+k,t[k]);
+ };
+ const setTheme=document.getElementById('setTheme');
+ if(setTheme)setTheme.addEventListener('change',()=>paintTheme(setTheme.value));
+
+ const closeSheet=()=>{sheet.classList.remove('on');resetFields(sheet);
+   if(setTheme)paintTheme(setTheme.value);};
+ document.getElementById('gear').addEventListener('click',()=>openSheet());
+ document.getElementById('sx').addEventListener('click',closeSheet);
+ sheet.addEventListener('click',e=>{if(e.target===sheet)closeSheet();});
+ sheet.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{
+   sheet.querySelectorAll('nav button').forEach(x=>x.classList.remove('on'));
+   sheet.querySelectorAll('.pane section').forEach(x=>x.classList.remove('on'));
+   b.classList.add('on');
+   document.getElementById('s-'+b.dataset.s).classList.add('on');}));
+
+ document.querySelectorAll('.js-authcfg').forEach(b=>
+   b.addEventListener('click',()=>openSheet('signin')));
+ if(amm)amm.addEventListener('change',()=>{
+   amc.style.display=amm.value==='none'?'none':'';});
+
+ ['amout','hout'].forEach(id=>{const b=document.getElementById(id);
+   if(b)b.addEventListener('click',()=>fetch('/logout',{method:'POST'})
+     .then(()=>location.href='/login'));});
+
+ const tm=document.getElementById('tm'),tme=document.getElementById('tme');
+ const tmn=document.getElementById('tmn'),tmi=document.getElementById('tmi');
+
+ const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'').slice(0,40);
+ tmi.addEventListener('input',()=>{tmi.dataset.dirty=tmi.value?'1':'';});
+ tmn.addEventListener('input',()=>{
+   if(tmi.dataset.dirty!=='1')tmi.value=slug(tmn.value);});
+ const closeTrk=()=>{tm.classList.remove('on');resetFields(tm);tmi.dataset.dirty='';};
+ document.getElementById('addtrk').addEventListener('click',()=>{
+   tme.textContent='';tmi.dataset.dirty='';tm.classList.add('on');tmn.focus();});
+ document.getElementById('tmcancel').addEventListener('click',closeTrk);
+
+ document.getElementById('tmimp').addEventListener('click',()=>{
+   closeTrk(); openSheet('import');});
+ tm.addEventListener('click',e=>{if(e.target===tm)closeTrk();});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')closeTrk();});
+ document.getElementById('tmsave').addEventListener('click',async()=>{
+   tme.textContent='';
+   const r=await fetch('/api/tracker',{method:'POST',
+     headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({name:tmn.value,url:document.getElementById('tmu').value,
+       id:tmi.value,activity_mode:byId('tmMode').value,announce_urls:hostList(byId('tmHosts').value),inactivity_days:document.getElementById('tmd').value,
+       notes:document.getElementById('tmo').value})});
+   const d=await r.json().catch(()=>({}));
+   if(!r.ok){tme.textContent=d.detail||('failed ('+r.status+')');return;}
+   location.reload();
+ });
+
+ const hesc=s=>String(s==null?'':s).replace(/[&<>"']/g,
+   c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const ime=document.getElementById('ime');
+ const imlist=document.getElementById('imlist'),imapply=document.getElementById('imapply');
+
+ const ims=document.getElementById('ims'),impu=document.getElementById('impu');
+ const impul=document.getElementById('impul'),impnote=document.getElementById('impnote');
+ const imsync=()=>{const jack=ims.value==='jackett';
+   impu.disabled=jack; impul.classList.toggle('off',jack);
+   impnote.hidden=!jack;};
+ ims.addEventListener('change',imsync); imsync();
+
+ const imbody=()=>({source:document.getElementById('ims').value,
+   url:document.getElementById('imu').value,
+   api_key:document.getElementById('imk').value,
+   remember:document.getElementById('imrem').checked,
+   protocols:[['impt','torrent'],['impu','usenet']]
+     .map(p=>[document.getElementById(p[0]),p[1]])
+     .filter(p=>p[0].checked&&!p[0].disabled).map(p=>p[1])});
+
+ const impost=extra=>fetch('/api/import',{method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify(Object.assign(imbody(),extra||{}))});
+
+ document.getElementById('impreview').addEventListener('click',async()=>{
+   ime.textContent='';
+   imlist.innerHTML='<div class="r"><span class="nm">checking\u2026</span></div>';
+   imapply.disabled=true;
+   const r=await impost(); const d=await r.json().catch(()=>({}));
+   if(!r.ok){imlist.innerHTML='';ime.textContent=d.detail||('failed ('+r.status+')');return;}
+   const c=d.candidates||[], fresh=c.filter(x=>!x.skip).length;
+   imlist.innerHTML=c.length?c.map(x=>'<div class="r"><span class="nm">'+hesc(x.name)
+     +'</span><span class="pr">'+hesc(x.protocol||'')+'</span>'
+     +(x.skip?'<span class="sk">'+hesc(x.skip)+'</span>'
+             :'<span class="new">will add</span>')+'</div>').join('')
+     :'<div class="r"><span class="nm">nothing private found for that selection</span></div>';
+   imapply.disabled=fresh===0;
+   imapply.textContent=fresh?('Import '+fresh):'Import';
+ });
+
+ const imsave=document.getElementById('imsave');
+ if(imsave)imsave.addEventListener('click',async()=>{
+   const on=document.getElementById('imrem').checked;
+   imsave.disabled=true; ime.className='e'; ime.textContent='saving…';
+   try{
+     const r=await fetch('/api/import',{method:'POST',
+       headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({set_remember:on})});
+     if(!r.ok){const d=await r.json().catch(()=>({}));
+               ime.textContent=d.detail||('failed ('+r.status+')');
+               imsave.disabled=false;return;}
+     const d=await r.json().catch(()=>({}));
+     ime.className='e good';
+     ime.textContent=on ? 'the key from your next import will be stored'
+                : d.removed ? 'saved key removed'
+                            : 'nothing to remove; no key was stored';
+     imsave.disabled=false;
+   }catch(e){ime.textContent='failed: '+e.message;imsave.disabled=false;}
+ });
+
+ imapply.addEventListener('click',async()=>{
+   ime.textContent='';ime.className='e';imapply.disabled=true;
+   const r=await impost({apply:true}); const d=await r.json().catch(()=>({}));
+   if(!r.ok){ime.textContent=d.detail||('failed ('+r.status+')');imapply.disabled=false;return;}
+
+   const added=(d.added||[]).length, failed=d.failed||[];
+   if(failed.length){
+     ime.textContent=added+' added, '+failed.length+' failed: '
+       +failed.map(f=>hesc(f.id)+': '+hesc(f.error)).join('; ');
+     imapply.disabled=false;return;}
+   if(!added){
+     ime.textContent='nothing added: every tracker found is already configured';
+     imapply.disabled=false;return;}
+   location.reload();
+ });
+
+ const nde=document.getElementById('nde');
+ const ndsay=(m,good)=>{if(nde){nde.className=good?'e good':'e';nde.textContent=m;}};
+ const ndlist=document.querySelector('.ndlist');
+ if(ndlist)ndlist.addEventListener('click',async(ev)=>{
+   const b=ev.target.closest('button[data-act]'); if(!b)return;
+   const row=b.closest('.nd'), id=row&&row.dataset.id; if(!id)return;
+   const act=b.dataset.act, was=b.textContent;
+   b.disabled=true; ndsay('');
+   try{
+     let r;
+     if(act==='del'){
+
+       if(b.dataset.arm!=='1'){
+         b.dataset.arm='1';b.classList.add('arm');b.textContent='Confirm';
+         b.disabled=false;return;
+       }
+       r=await fetch('/api/notify/'+encodeURIComponent(id),{method:'DELETE'});
+     }else if(act==='toggle'){
+       r=await fetch('/api/notify/'+encodeURIComponent(id),{method:'POST',
+         headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({enabled:was!=='On'})});
+     }else{
+       b.textContent='Sending…';
+       r=await fetch('/api/notify/'+encodeURIComponent(id)+'/test',{method:'POST'});
+     }
+     const d=await r.json().catch(()=>({}));
+     if(!r.ok){b.textContent=was;b.disabled=false;
+              b.dataset.arm='';b.classList.remove('arm');
+              ndsay(d.detail||('failed ('+r.status+')'));return;}
+     if(act==='test'){b.textContent='Sent';b.disabled=false;
+                      setTimeout(()=>b.textContent=was,1800);
+                      ndsay('sent, check that destination',true);return;}
+     location.reload();
+   }catch(e){b.textContent=was;b.disabled=false;ndsay('failed: '+e.message);}
+ });
+
+ const ndadd=document.getElementById('ndadd');
+ if(ndadd)ndadd.addEventListener('click',async()=>{
+   const url=document.getElementById('ndurl').value.trim();
+   if(!url){ndsay('paste a destination URL first');return;}
+   ndadd.disabled=true;ndsay('checking…');
+   try{
+     const r=await fetch('/api/notify',{method:'POST',
+       headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({url:url,name:document.getElementById('ndname').value})});
+     const d=await r.json().catch(()=>({}));
+     if(!r.ok){ndadd.disabled=false;ndsay(d.detail||('failed ('+r.status+')'));return;}
+     location.reload();
+   }catch(e){ndadd.disabled=false;ndsay('failed: '+e.message);}
+ });
+
+ const ntest=document.getElementById('ntest'),nte=document.getElementById('nte');
+ if(ntest)ntest.addEventListener('click',async()=>{
+   nte.className='e';nte.textContent='sending…';ntest.disabled=true;
+   const r=await fetch('/api/test-notify',{method:'POST'});
+   const d=await r.json().catch(()=>({}));
+   ntest.disabled=false;
+   if(r.ok){nte.className='e good';nte.textContent='sent, check your device';}
+   else{nte.textContent=d.detail||('failed ('+r.status+')');}
+ });
+
+ const ckrun=document.getElementById('ckrun'),cke=document.getElementById('cke');
+ if(ckrun)ckrun.addEventListener('click',async()=>{
+   cke.className='e';cke.textContent='running…';ckrun.disabled=true;
+   try{
+     const r=await fetch('/api/check',{method:'POST'});
+     const d=await r.json().catch(()=>({}));
+     if(r.ok){cke.className='e good';cke.textContent='done, reloading…';
+              location.reload();return;}
+     cke.textContent=d.detail||('failed ('+r.status+')');
+   }catch(e){cke.textContent='failed: '+e.message;}
+   ckrun.disabled=false;
+ });
+
+ const cfgUp=document.getElementById('cfgUp'),cfgFile=document.getElementById('cfgFile');
+ if(cfgUp){
+   cfgUp.addEventListener('click',()=>cfgFile.click());
+   cfgFile.addEventListener('change',async()=>{
+     const f=cfgFile.files[0]; if(!f)return;
+     const err=document.getElementById('setErr');
+     err.className='e';err.textContent='reading '+f.name+'…';
+     const text=await f.text();
+     const r=await fetch('/api/config',{method:'POST',
+       headers:{'Content-Type':'application/json'},body:JSON.stringify({yaml:text})});
+     const d=await r.json().catch(()=>({}));
+     cfgFile.value='';
+     if(!r.ok){err.textContent=d.detail||('failed ('+r.status+')');return;}
+     err.className='e good';
+     err.textContent=d.before+' → '+d.after+' trackers; previous saved as '+d.backup;
+     setTimeout(()=>location.reload(),1200);
+   });
+ }
+
+ const setSave=document.getElementById('setSave'),setErr=document.getElementById('setErr');
+ if(setSave)setSave.addEventListener('click',async()=>{
+   setErr.className='e';setErr.textContent='saving…';setSave.disabled=true;
+   const r=await fetch('/api/settings',{method:'POST',
+     headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({theme:document.getElementById('setTheme').value,
+       timezone:document.getElementById('setTz').value,
+       check_hour:document.getElementById('setHour').value,
+       alert_at_pct:document.getElementById('setPct').value,
+       alive_push_days:document.getElementById('setAlive').value,
+       backup_keep:document.getElementById('setKeep').value,
+       status_url:document.getElementById('setUrl').value,
+       discreet_all:document.getElementById('setDisc').value==='1'})});
+   const d=await r.json().catch(()=>({}));
+   setSave.disabled=false;
+   if(!r.ok){setErr.textContent=d.detail||('failed ('+r.status+')');return;}
+   setErr.className='e good';setErr.textContent='Saved';
+   keepAsSaved(document.getElementById('s-general'));
+   try{
+     const page=new DOMParser().parseFromString(await (await fetch('/')).text(),'text/html');
+     const updated=page.getElementById('s-script');
+     if(updated)byId('s-script').innerHTML=updated.innerHTML;
+   }catch(e){setErr.textContent='Saved. Reload to update the installation link.';}
+   setTimeout(()=>{if(setErr.textContent==='Saved')setErr.textContent='';},3000);
+
+   try{
+     const rows=await (await fetch('/api/status')).json();
+     rows.forEach(row=>{const tr=document.getElementById('t-'+row.id);
+       if(tr){tr.dataset.row=JSON.stringify(row);paint(tr,row);}});
+   }catch(e){/* the panel still saved; the table just repaints on next load */}
+ });
+
+ const apik=document.getElementById('apik'), apie=document.getElementById('apie');
+
+ const apieye=document.getElementById('apieye'), apik0=document.getElementById('apik');
+ if(apieye&&apik0)apieye.addEventListener('click',()=>{
+   const show=apik0.type==='password';
+   apik0.type=show?'text':'password';
+   apieye.classList.toggle('on',show);
+   apieye.title=apieye.ariaLabel=show?'hide the key':'show the key';
+ });
+
+ const apicopy=document.getElementById('apicopy'), apinew=document.getElementById('apinew');
+ if(apicopy)apicopy.addEventListener('click',()=>{
+   const done=()=>{const o=apicopy.textContent;
+     apicopy.textContent='Copied';setTimeout(()=>apicopy.textContent=o,1600);};
+   if(navigator.clipboard)navigator.clipboard.writeText(apik.value).then(done,()=>{});
+   else{apik.select();document.execCommand('copy');done();}});
+ if(apinew)apinew.addEventListener('click',async()=>{
+
+   if(apinew.dataset.arm!=='1'){
+     apinew.dataset.arm='1'; apinew.classList.add('arm');
+     apinew.textContent='Confirm';
+     apie.className='e warn';
+     apie.textContent='This breaks anything already using the current key.';
+     setTimeout(()=>{if(apinew.dataset.arm==='1'){apinew.dataset.arm='';
+       apinew.classList.remove('arm');apinew.textContent='Regenerate';
+       apie.textContent='';apie.className='e';}},6000);
+     return;}
+   apinew.dataset.arm=''; apinew.classList.remove('arm');
+   apinew.textContent='Regenerate'; apie.className='e'; apie.textContent='';
+   try{const d=await post('/api/apikey');
+     apik.value=d.api_key; apie.className='e good'; apie.textContent='New key generated';
+
+     apik.defaultValue=d.api_key;
+     setTimeout(()=>{if(apie.textContent==='New key generated')apie.textContent='';},4000);}
+   catch(e){apie.className='e bad';apie.textContent=e.message;}});
+
+ document.getElementById('s-script').addEventListener('click',event=>{
+   const cpjs=event.target.closest('#cpjs');if(!cpjs)return;
+   const u=cpjs.dataset.u, done=()=>{const o=cpjs.textContent;
+     cpjs.textContent='Copied';setTimeout(()=>cpjs.textContent=o,1600);};
+
+   if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(u).then(done);}
+   else{const t=document.createElement('textarea');t.value=u;document.body.appendChild(t);
+     t.select();try{document.execCommand('copy');done();}finally{t.remove();}}
+ });
+
+ document.getElementById('amsave').addEventListener('click',async()=>{
+   ame.textContent='';
+   const body={method:amm.value,
+     username:document.getElementById('amu').value,
+     password:document.getElementById('amp').value,
+     current_password:document.getElementById('amx').value};
+   const r=await fetch('/api/auth',{method:'POST',
+     headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   const d=await r.json().catch(()=>({}));
+   if(!r.ok){ame.textContent=d.detail||('failed ('+r.status+')');return;}
+
+   localStorage.removeItem('idl_authban');
+   location.reload();
+ });
+__QB_JS__
+})();
+</script></body></html>
