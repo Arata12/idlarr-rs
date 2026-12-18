@@ -15,7 +15,10 @@ trackers: []
 #     name: Example
 #     url: https://example.org/
 #     host: ''
+#     extra_hosts: []
 #     inactivity_days: 30
+#     download_days: 0
+#     min_seeding: 0
 #     verified: false
 #     immune: false
 #     immune_reason: ''

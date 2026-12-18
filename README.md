@@ -46,12 +46,12 @@ Open `http://localhost:8099` and add trackers from the UI, Prowlarr/Jackett impo
 
 ## Activity Modes
 
-| Mode | Clock resets on | Logged-out warning |
+| Mode | Governing deadline | Logged-out warning |
 | --- | --- | --- |
-| `login` | Browser login or manual mark | Enabled |
-| `download` | Last download in qBittorrent or manual mark | Disabled |
-| `either` | Most recent of login or download | Suppressed for 3 days after a download |
-| `both` | Both login and download required | Enabled |
+| `login` | Last login + `inactivity_days` | Enabled |
+| `download` | Last download + `download_days` (defaults to `inactivity_days`) | Disabled |
+| `either` | Later deadline | Suppressed for 3 days after a download |
+| `both` | Earlier deadline, including alerts on a single recorded clock | Enabled |
 
 ## qBittorrent
 

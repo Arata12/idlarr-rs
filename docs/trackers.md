@@ -6,11 +6,14 @@ Add trackers from **+ Add tracker**, **Settings → Import** (Prowlarr/Jackett),
 
 - `id`: unique lowercase identifier (`1–40` chars).
 - `url` / `host`: site link and optional hostname override for the userscript.
+- `extra_hosts` — mirror hostnames for the userscript and qBittorrent suggestions.
 - `announce_urls`: announce hostnames matched against qBittorrent torrents (passkeys stripped).
 - `activity_mode`: `login`, `download`, `either`, or `both`.
-- `inactivity_days`: `1–3650` days; `alert_at_pct`: `0.40–0.95`.
+- `inactivity_days` — `1–3650` days, `alert_at_pct` — `0.40–0.95`.
+- `download_days` — `1–3650` days, `0` inherits `inactivity_days`.
+- `min_seeding` — immune at or above this qBittorrent count, alert below it (`1–100000`, `0` disables).
 - `immune` / `snooze_until`: suppress alerts permanently or until a date (`YYYY-MM-DD`).
-- `discreet` / `alias`: mask tracker name in notifications and `/api/summary`.
+- `discreet` / `alias` — mask names in notifications, `/api/summary` and API-key requests to `/api/status`.
 
 ## Userscript
 
