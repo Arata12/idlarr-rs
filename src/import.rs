@@ -1,6 +1,6 @@
 use super::*;
 use std::collections::HashSet;
-fn same_site(a: &str, b: &str) -> bool {
+pub(crate) fn same_site(a: &str, b: &str) -> bool {
     !a.is_empty()
         && !b.is_empty()
         && (a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}")))
@@ -120,11 +120,11 @@ pub async fn import(a: &App, p: &V) -> Result<V> {
         } else {
             Default::default()
         };
-        let skip = if cfg
-            .trackers
-            .iter()
-            .any(|t| id == t.id || same_site(&t.host, &host))
-        {
+        let skip = if cfg.trackers.iter().any(|t| {
+            id == t.id
+                || same_site(&t.host, &host)
+                || t.extra_hosts.iter().any(|h| same_site(h, &host))
+        }) {
             "already configured"
         } else if host.is_empty() {
             "no usable URL"

@@ -2,25 +2,31 @@ use super::*;
 use sha2::{Digest, Sha256};
 const TEMPLATE: &str = include_str!("../idlarr.user.js");
 pub fn link(a: &App, cfg: &Config) -> String {
+    script_url(cfg, &a.token.read().unwrap())
+}
+pub fn script_url(cfg: &Config, token: &str) -> String {
     let base = cfg.defaults.status_url.trim_end_matches('/');
     if base.is_empty() {
         return String::new();
     }
     let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("token", &a.token)
+        .append_pair("token", token)
         .finish();
     format!("{base}/idlarr.user.js?{query}")
 }
 pub fn digest(a: &App, cfg: &Config) -> String {
+    script_digest(cfg, &link(a, cfg))
+}
+fn script_digest(cfg: &Config, link: &str) -> String {
     let sites = cfg
         .trackers
         .iter()
-        .filter(|t| !t.host.is_empty())
-        .map(|t| (&t.host, &t.id))
+        .filter(|t| !t.host.is_empty() || !t.extra_hosts.is_empty())
+        .map(|t| (&t.host, &t.extra_hosts, &t.id))
         .collect::<Vec<_>>();
     hex::encode(Sha256::digest(format!(
         "{TEMPLATE}{}{}",
-        link(a, cfg),
+        link,
         json!(sites)
     )))
 }
@@ -31,8 +37,9 @@ pub fn render(a: &App) -> Result<String> {
         return Err(bad("Set the status page URL in General first"));
     }
     let u = config::http(base)?;
-    let link = link(a, &cfg);
-    let digest = digest(a, &cfg);
+    let token = a.token.read().unwrap();
+    let link = script_url(&cfg, &token);
+    let digest = script_digest(&cfg, &link);
     let mut rev = a.db.get("userscript_rev")?.parse::<u64>().unwrap_or(0);
     if a.db.get("userscript_hash")? != digest {
         rev += 1;
@@ -41,15 +48,24 @@ pub fn render(a: &App) -> Result<String> {
             ("userscript_rev", &rev.to_string()),
         ])?;
     }
+    let hosts = |t: &&Tracker| {
+        std::iter::once(&t.host)
+            .chain(&t.extra_hosts)
+            .filter(|h| !h.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     let mut trackers = cfg
         .trackers
         .iter()
-        .filter(|t| !t.host.is_empty())
+        .filter(|t| !t.host.is_empty() || !t.extra_hosts.is_empty())
         .collect::<Vec<_>>();
-    trackers.sort_by_key(|t| std::cmp::Reverse(t.host.len()));
+    trackers
+        .sort_by_key(|t| std::cmp::Reverse(hosts(t).iter().map(String::len).max().unwrap_or(0)));
     let mut matches = trackers
         .iter()
-        .map(|t| format!("// @match        *://*.{}/*", t.host))
+        .flat_map(hosts)
+        .map(|h| format!("// @match        *://*.{h}/*"))
         .collect::<Vec<_>>()
         .join("\n");
     if matches.is_empty() {
@@ -57,7 +73,11 @@ pub fn render(a: &App) -> Result<String> {
     }
     let sites = trackers
         .iter()
-        .map(|t| json!({"id":t.id,"host":t.host,"authSel":t.auth_sel}))
+        .map(|t| {
+            let hs = hosts(t);
+            let primary = hs.first().cloned().unwrap_or_default();
+            json!({"id":t.id,"host":primary,"hosts":hs,"authSel":t.auth_sel})
+        })
         .collect::<Vec<_>>();
     let connection = format!(
         "// @updateURL    {link}\n// @downloadURL  {link}\n// @connect      {}",
@@ -71,6 +91,6 @@ pub fn render(a: &App) -> Result<String> {
             "\"{{ENDPOINT}}\"",
             &json!(format!("{base}/ping")).to_string(),
         )
-        .replace("\"{{TOKEN}}\"", &json!(a.token).to_string())
+        .replace("\"{{TOKEN}}\"", &json!(*token).to_string())
         .replace("[/*SITES*/]", &json!(sites).to_string()))
 }

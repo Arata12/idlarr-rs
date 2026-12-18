@@ -103,6 +103,22 @@ fn header_value<'a>(headers: &'a HeaderMap, k: &str) -> &'a str {
     headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("")
 }
 fn ip(req: &Request) -> String {
+    client_ip(
+        req,
+        matches!(var("IDLARR_TRUST_PROXY").as_str(), "1" | "true" | "yes"),
+    )
+}
+pub(crate) fn client_ip(req: &Request, trust_proxy: bool) -> String {
+    if trust_proxy {
+        for key in ["x-forwarded-for", "x-real-ip"] {
+            if let Some(addr) = header_value(req.headers(), key)
+                .split(',')
+                .find_map(|v| v.trim().parse::<std::net::IpAddr>().ok())
+            {
+                return addr.to_string();
+            }
+        }
+    }
     req.extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|x| x.0.ip().to_string())
@@ -145,7 +161,7 @@ async fn allowed(
 ) -> Result<bool> {
     let path = uri.path();
     let auth = header_value(headers, "authorization");
-    let bearer = same(auth, &format!("Bearer {}", a.token));
+    let bearer = same(auth, &format!("Bearer {}", a.token.read().unwrap()));
     if path == "/ping" {
         return Ok(bearer);
     }
@@ -158,7 +174,11 @@ async fn allowed(
     let args = url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
         .into_owned()
         .collect::<HashMap<_, _>>();
-    if path == "/idlarr.user.js" && args.get("token").is_some_and(|v| same(v, &a.token)) {
+    if path == "/idlarr.user.js"
+        && args
+            .get("token")
+            .is_some_and(|v| same(v, &a.token.read().unwrap()))
+    {
         return Ok(true);
     }
     if get && (matches!(path, "/api/status" | "/api/summary") || path.starts_with("/api/history/"))
@@ -186,7 +206,9 @@ async fn allowed(
     }
     Ok(false)
 }
-pub async fn gate(State(a): State<App>, req: Request, next: Next) -> Result<Response> {
+#[derive(Clone)]
+pub struct ReadOnly;
+pub async fn gate(State(a): State<App>, mut req: Request, next: Next) -> Result<Response> {
     let path = req.uri().path();
     if !matches!(path, "/healthz" | "/logout") && !(path == "/login" && req.method() == "POST") {
         let m = method(&a.db)?;
@@ -217,6 +239,13 @@ pub async fn gate(State(a): State<App>, req: Request, next: Next) -> Result<Resp
             }
             return Ok(r);
         }
+    }
+    if path == "/api/status"
+        && (req.headers().contains_key("x-api-key")
+            || url::form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes())
+                .any(|(key, _)| key == "apikey"))
+    {
+        req.extensions_mut().insert(ReadOnly);
     }
     let mut r = next.run(req).await;
     r.headers_mut()

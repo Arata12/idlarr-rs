@@ -8,6 +8,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::TimeDelta;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
@@ -68,15 +69,10 @@ impl Fixture {
         self.call("POST", path, v, &[], 200).await.1
     }
     async fn ping(&self, v: V) -> V {
-        self.call(
-            "POST",
-            "/ping",
-            v,
-            &[("authorization", &format!("Bearer {}", self.a.token))],
-            200,
-        )
-        .await
-        .1
+        let bearer = format!("Bearer {}", self.a.token.read().unwrap());
+        self.call("POST", "/ping", v, &[("authorization", &bearer)], 200)
+            .await
+            .1
     }
 }
 async fn mock(router: Router) -> String {
@@ -197,6 +193,8 @@ fn countdown_modes_and_priority() {
     db.record("b", "auth", now - TimeDelta::days(1), "userscript", None)
         .unwrap();
     assert_eq!(eval(&b)["state"], "unknown");
+    assert!(eval(&b)["days_left"].is_null());
+    assert_eq!(eval(&b)["schedule"], json!([]));
     assert!(s(&eval(&b)["reason"]).contains("No download"));
     db.record(
         "b",
@@ -375,7 +373,8 @@ async fn credentials_sessions_and_keys() {
     )
     .await;
     f.call("GET", "/idlarr.user.js", V::Null, &[], 401).await;
-    f.get(&format!("/idlarr.user.js?token={}", f.a.token)).await;
+    let url = format!("/idlarr.user.js?token={}", f.a.token.read().unwrap());
+    f.get(&url).await;
     f.post("/login", json!({"username":"me","password":"password1"}))
         .await;
     f.call("POST","/api/auth",json!({"method":"basic","username":"me","current_password":"password1","password":"password2"}),&[("cookie",cookie)],200).await;
@@ -599,7 +598,7 @@ fn snapshots_private_and_pruned() {
         );
         assert_eq!(
             Db::open(&file).unwrap().get("idlarr_token").unwrap(),
-            f.a.token
+            *f.a.token.read().unwrap()
         );
     }
 }
@@ -771,4 +770,354 @@ async fn selector_changes_do_not_require_script_update() {
     let row = f.post("/api/blind/local", json!({"answer":"yes"})).await;
     assert_eq!(row["auth_sel"], "");
     assert_eq!(row["auth_source"], "manual");
+}
+
+#[test]
+fn independent_deadlines_and_missing_requirements() {
+    let f = Fixture::new();
+    let cfg = f.a.config.read().unwrap();
+    let now = Utc::now();
+    let mut t = Tracker {
+        id: "a".into(),
+        activity_mode: "both".into(),
+        inactivity_days: 90,
+        download_days: 60,
+        alert_at_pct: 0.5,
+        ..Default::default()
+    };
+    let eval = |t: &Tracker| logic::evaluate(&f.a.db, &cfg, t, now).unwrap();
+    let record = |id, kind, days, src| {
+        f.a.db
+            .record(id, kind, now - TimeDelta::days(days), src, None)
+            .unwrap();
+    };
+    record("a", "auth", 91, "userscript");
+    let row = eval(&t);
+    assert_eq!(row["state"], "expired");
+    assert_eq!(row["priority"], "urgent");
+    assert!(s(&row["reason"]).contains("No download"));
+    t.id = "b".into();
+    record("b", "download", 56, "qbittorrent");
+    let row = eval(&t);
+    assert_eq!(row["state"], "critical");
+    assert!(s(&row["reason"]).contains("No login"));
+    record("b", "download", 32, "qbittorrent");
+    assert_eq!(eval(&t)["state"], "due");
+    record("b", "auth", 40, "userscript");
+    let row = eval(&t);
+    assert_eq!(row["days_left"], 28);
+    assert_eq!(row["schedule"][0]["in_days"], -2);
+    assert_eq!(row["activity_source"], "qbittorrent");
+    assert!(s(&row["reason"]).contains("Download something"));
+    t.activity_mode = "either".into();
+    let row = eval(&t);
+    assert_eq!(row["days_left"], 50);
+    assert_eq!(row["schedule"][0]["in_days"], 5);
+    assert_eq!(row["activity_source"], "userscript");
+    t.activity_mode = "download".into();
+    assert_eq!(eval(&t)["days_left"], 28);
+    t.download_days = 0;
+    assert_eq!(eval(&t)["days_left"], 58);
+}
+
+#[tokio::test]
+async fn qbit_cache_session_expiry_and_suggestions() {
+    let f = Fixture::new();
+    let logins = Arc::new(AtomicUsize::new(0));
+    let lookups = Arc::new(AtomicUsize::new(0));
+    let login = logins.clone();
+    let lookup = lookups.clone();
+    let api = Router::new()
+        .route(
+            "/api/v2/auth/login",
+            post(move || {
+                let n = login.fetch_add(1, Ordering::Relaxed) + 1;
+                async move { ([("set-cookie", format!("SID={n}; Path=/"))], "Ok.") }
+            }),
+        )
+        .route(
+            "/api/v2/app/version",
+            get(|h: HeaderMap| async move {
+                if h["cookie"] == "SID=1" {
+                    (StatusCode::UNAUTHORIZED, "")
+                } else {
+                    (StatusCode::OK, "v5")
+                }
+            }),
+        )
+        .route(
+            "/api/v2/torrents/info",
+            get(|h: HeaderMap| async move {
+                if h["cookie"] == "SID=2" {
+                    return StatusCode::FORBIDDEN.into_response();
+                }
+                Json(json!([
+                {"hash":"abc","state":"uploading","completion_on":1700000000},
+                {"hash":"abc","state":"stalledUP"},
+                {"hash":"def","tracker":"http://announce.mirror.test/secret","state":"missingFiles"}
+            ])).into_response()
+            }),
+        )
+        .route(
+            "/api/v2/torrents/trackers",
+            get(move |uri: axum::http::Uri| {
+                lookup.fetch_add(1, Ordering::Relaxed);
+                async move {
+                    assert_eq!(uri.query(), Some("hash=abc"));
+                    Json(json!([{"url":"https://announce.mirror.test/secret"}]))
+                }
+            }),
+        );
+    let url = mock(api).await;
+    f.post(
+        "/api/tracker",
+        json!({"name":"Site","host":"site.test","extra_hosts":["mirror.test"],"min_seeding":2}),
+    )
+    .await;
+    let cfg = f
+        .post("/api/qbit", json!({"url":url,"username":"user"}))
+        .await;
+    assert_eq!(cfg["ignore_zero_downloaded"], false);
+    assert_eq!(
+        f.post("/api/qbit/test", json!({"ignore_zero_downloaded":true}))
+            .await["ignore_zero_downloaded"],
+        true
+    );
+    let hosts = f.get("/api/qbit/announces").await;
+    assert_eq!(hosts[0]["suggested_tracker_id"], "site");
+    assert_eq!(hosts[0]["suggested_tracker_name"], "Site");
+    assert!(!hosts[0]["last_download"].is_null());
+    f.post(
+        "/api/qbit/import",
+        json!({"announce_host":"announce.mirror.test","link_tracker_id":"site"}),
+    )
+    .await;
+    f.post("/api/qbit", json!({"ignore_zero_downloaded":true}))
+        .await;
+    assert_eq!(f.get("/api/qbit").await["ignore_zero_downloaded"], true);
+    for _ in 0..2 {
+        f.post("/api/qbit/sync", V::Null).await;
+    }
+    assert_eq!(lookups.load(Ordering::Relaxed), 1);
+    assert_eq!(logins.load(Ordering::Relaxed), 3);
+    let rows = f.get("/api/status").await;
+    let r = &rows[0];
+    assert_eq!(r["qbit_seeding_count"], 2);
+    assert_eq!(r["qbit_error_count"], 1);
+    assert!(r["last_download"].is_null());
+    assert_eq!(r["state"], "immune");
+    assert!(r["days_left"].is_null() && r["priority"].is_null());
+    f.a.db
+        .set("qbit_stats_site", r#"{"seeding_count":1}"#)
+        .unwrap();
+    let rows = f.get("/api/status").await;
+    assert_eq!(rows[0]["state"], "warn");
+    assert_eq!(rows[0]["priority"], "high");
+    assert!(s(&rows[0]["reason"]).starts_with("Seeding 1/2 torrents in qBittorrent."));
+    f.a.db
+        .record(
+            "site",
+            "auth",
+            Utc::now() - TimeDelta::days(29),
+            "userscript",
+            None,
+        )
+        .unwrap();
+    let rows = f.get("/api/status").await;
+    assert_eq!(rows[0]["state"], "critical");
+    assert_eq!(rows[0]["priority"], "urgent");
+    assert!(s(&rows[0]["reason"]).starts_with("Seeding 1/2 torrents. "));
+}
+
+#[tokio::test]
+async fn partial_delivery_is_recorded_and_masked() {
+    let f = Fixture::new();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let received = hits.clone();
+    let url = mock(
+        Router::new()
+            .route("/secret", post(|| async { StatusCode::BAD_GATEWAY }))
+            .route(
+                "/ok",
+                post(move || {
+                    received.fetch_add(1, Ordering::Relaxed);
+                    async { StatusCode::OK }
+                }),
+            ),
+    )
+    .await;
+    f.post(
+        "/api/notify",
+        json!({"url":format!("{url}/secret?token=private")}),
+    )
+    .await;
+    f.post("/api/tracker", json!({"name":"T","min_seeding":1}))
+        .await;
+    f.post("/api/check", V::Null).await;
+    assert!(f.a.db.get("alerted_t").unwrap().is_empty());
+    f.post("/api/notify", json!({"url":format!("{url}/ok")}))
+        .await;
+    f.post("/api/check", V::Null).await;
+    let log = f.a.db.json("act_alert").unwrap();
+    assert_eq!(log["ok"], false);
+    assert_eq!(log["detail"], "1 delivered, 1 failed (http: HTTP 502)");
+    assert_eq!(f.a.db.json("alerted_t").unwrap()["state"], "warn");
+    f.post("/api/check", V::Null).await;
+    assert_eq!(hits.load(Ordering::Relaxed), 1);
+    let (_, err) = f.call("POST", "/api/test-notify", V::Null, &[], 502).await;
+    assert_eq!(err["detail"], log["detail"]);
+    assert_eq!(hits.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn undo_preserves_automatic_history() {
+    let f = Fixture::new();
+    f.post("/api/tracker", json!({"name":"T"})).await;
+    let now = Utc::now();
+    for (kind, source) in [
+        ("auth", "manual"),
+        ("auth", "userscript"),
+        ("download", "qbittorrent"),
+    ] {
+        f.a.db.record("t", kind, now, source, None).unwrap();
+    }
+    assert_eq!(
+        f.post("/api/unmark/t", V::Null).await["removed"]["source"],
+        "manual"
+    );
+    assert!(f.post("/api/unmark/t", V::Null).await["removed"].is_null());
+    assert_eq!(f.get("/api/history/t").await.as_array().unwrap().len(), 2);
+    assert_eq!(
+        f.post("/api/unmark/t", json!({"all":true})).await["removed"]["source"],
+        "qbittorrent"
+    );
+    assert_eq!(f.get("/api/history/t").await[0]["source"], "userscript");
+}
+
+#[tokio::test]
+async fn mirrors_limits_and_token_rotation() {
+    let mut f = Fixture::new();
+    f.post("/api/settings", json!({"status_url":"http://localhost"}))
+        .await;
+    f.post("/api/tracker", json!({"name":"T","host":"site.test"}))
+        .await;
+    let old = f.a.db.get("idlarr_token").unwrap();
+    let before = f.get("/idlarr.user.js").await;
+    assert!(s(&before).contains("2.0.1"));
+    let row=f.post("/api/limit/t",json!({"extra_hosts":["www.SITE.test","www.Mirror.test","mirror.test"],"download_days":"50"})).await;
+    assert_eq!(row["extra_hosts"], json!(["mirror.test"]));
+    assert_eq!(row["download_days"], 50);
+    for invalid in [
+        json!({"download_days":-1}),
+        json!({"download_days":3651}),
+        json!({"min_seeding":100001}),
+        json!({"extra_hosts":["*.test"]}),
+    ] {
+        f.call("POST", "/api/limit/t", invalid, &[], 400).await;
+    }
+    let script = f.get("/idlarr.user.js").await;
+    for part in [
+        "2.0.2",
+        "*://*.site.test/*",
+        "*://*.mirror.test/*",
+        r#""hosts":["site.test","mirror.test"]"#,
+    ] {
+        assert!(s(&script).contains(part));
+    }
+    let r = f.post("/api/token", V::Null).await;
+    assert_eq!(r["token_rotated"], true);
+    let new = f.a.db.get("idlarr_token").unwrap();
+    assert_ne!(new, old);
+    assert_eq!(
+        r["script_url"],
+        format!("http://localhost/idlarr.user.js?token={new}")
+    );
+    f.call(
+        "POST",
+        "/ping",
+        json!({"tracker":"t"}),
+        &[("authorization", &format!("Bearer {old}"))],
+        401,
+    )
+    .await;
+    f.ping(json!({"tracker":"t"})).await;
+    assert!(s(&f.get("/idlarr.user.js").await).contains(&new));
+    Arc::get_mut(&mut f.a).unwrap().token_locked = true;
+    f.call("POST", "/api/token", V::Null, &[], 409).await;
+    assert_eq!(f.a.db.get("idlarr_token").unwrap(), new);
+}
+
+#[tokio::test]
+async fn discreet_status_for_api_keys() {
+    let f = Fixture::new();
+    f.post(
+        "/api/tracker",
+        json!({"name":"Secret","alias":"Private","discreet":true,
+        "url":"https://secret.test","extra_hosts":["mirror.test"],"notes":"private notes",
+        "announce_urls":["a.test"]}),
+    )
+    .await;
+    f.a.db
+        .set(
+            "qbit_stats_secret",
+            r#"{"last_torrent_name":"private title"}"#,
+        )
+        .unwrap();
+    let key = f.a.db.get("api_key").unwrap();
+    assert_eq!(f.get("/api/status").await[0]["name"], "Secret");
+    let rows = f.get(&format!("/api/status?apikey={key}")).await;
+    f.a.db.set("auth_method", "forms").unwrap();
+    let (_, protected) = f
+        .call("GET", "/api/status", V::Null, &[("X-Api-Key", &key)], 200)
+        .await;
+    assert_eq!(rows, protected);
+    let r = &rows[0];
+    assert_eq!(r["name"], "Private");
+    assert_eq!(
+        r["id"],
+        f.get(&format!("/api/summary?apikey={key}")).await["worst"]["id"]
+    );
+    assert!(s(&r["id"]).starts_with("private-"));
+    for k in ["host", "url", "notes", "alias"] {
+        assert_eq!(r[k], "");
+    }
+    assert_eq!(r["extra_hosts"], json!([]));
+    assert_eq!(r["announce_urls"], json!([]));
+    assert!(r["qbit_last_torrent"].is_null());
+}
+
+#[test]
+fn trusted_proxy_uses_first_valid_ip() {
+    let mut req = Request::builder()
+        .extension(axum::extract::ConnectInfo(
+            "127.0.0.1:9000".parse::<std::net::SocketAddr>().unwrap(),
+        ))
+        .header("x-forwarded-for", "unknown, 192.0.2.3, 192.0.2.4")
+        .header("x-real-ip", "2001:db8::5")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(auth::client_ip(&req, false), "127.0.0.1");
+    assert_eq!(auth::client_ip(&req, true), "192.0.2.3");
+    req.headers_mut().remove("x-forwarded-for");
+    assert_eq!(auth::client_ip(&req, true), "2001:db8::5");
+    req.headers_mut().remove("x-real-ip");
+    assert_eq!(auth::client_ip(&req, true), "127.0.0.1");
+}
+
+#[tokio::test]
+async fn mirror_edits_preserve_yaml_comments() {
+    let f = Fixture::new();
+    let original = "# sites\ntrackers:\n  - id: a\n    host: site.test\n    extra_hosts:\n      - www.Mirror.test\n    notes: kept # context\n";
+    f.a.config.restore(original).unwrap();
+    assert_eq!(f.a.config.download().unwrap(), original);
+    f.post(
+        "/api/limit/a",
+        json!({"extra_hosts":["www.Other.test","site.test"]}),
+    )
+    .await;
+    let yaml = f.a.config.download().unwrap();
+    assert_eq!(
+        yaml,
+        original.replace("\n      - www.Mirror.test", " [\"other.test\"]")
+    );
 }

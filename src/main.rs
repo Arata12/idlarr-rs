@@ -24,7 +24,7 @@ use serde_json::{Value as V, json};
 use std::{
     env, fs,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
 use tokio::sync::Mutex as AsyncMutex;
@@ -92,7 +92,9 @@ struct Core {
     db: Db,
     config: config::Store,
     backups: PathBuf,
-    token: String,
+    token: RwLock<String>,
+    token_locked: bool,
+    qbit: AsyncMutex<qbit::Runtime>,
     version: String,
     notify_env: Vec<String>,
     dedupe: i64,
@@ -120,7 +122,9 @@ impl Core {
         qbit::seed(&db)?;
         db::secure_backups(&backups)?;
         Ok(Arc::new(Self {
-            token: fallback(var("IDLARR_TOKEN"), &db.get("idlarr_token")?),
+            token: RwLock::new(fallback(var("IDLARR_TOKEN"), &db.get("idlarr_token")?)),
+            token_locked: !var("IDLARR_TOKEN").is_empty(),
+            qbit: Default::default(),
             db,
             config: config::Store::open(path)?,
             backups,

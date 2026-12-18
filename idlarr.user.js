@@ -25,7 +25,8 @@
 
   const SITES = [/*SITES*/];
 
-  const site = SITES.find(s => location.hostname === s.host || location.hostname.endsWith("." + s.host));
+  const site = SITES.find(s => (s.hosts || [s.host]).some(h =>
+    location.hostname === h || location.hostname.endsWith("." + h)));
   if (!site) return;
 
   const SEL_KEY = `idl_${site.id}_sel`;

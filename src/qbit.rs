@@ -1,6 +1,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use tokio::task::JoinSet;
 use url::Url;
 
 pub fn announce_host(raw: &str) -> Option<String> {
@@ -42,6 +43,7 @@ pub fn seed(db: &Db) -> Result<()> {
         ("qbit_user", var("QBIT_USER")),
         ("qbit_pass", var("QBIT_PASS")),
         ("qbit_enabled", "0".into()),
+        ("qbit_ignore_zero", "0".into()),
         ("qbit_sync_minutes", "15".into()),
     ] {
         c.execute("INSERT OR IGNORE INTO state(k,v) VALUES(?,?)", [k, &v])?;
@@ -53,6 +55,7 @@ pub struct Settings {
     user: String,
     pass: String,
     pub enabled: bool,
+    ignore_zero_downloaded: bool,
     pub minutes: i64,
 }
 impl Settings {
@@ -62,12 +65,13 @@ impl Settings {
             user: db.get("qbit_user")?,
             pass: db.get("qbit_pass")?,
             enabled: matches!(db.get("qbit_enabled")?.as_str(), "1" | "true"),
+            ignore_zero_downloaded: matches!(db.get("qbit_ignore_zero")?.as_str(), "1" | "true"),
             minutes: db.get("qbit_sync_minutes")?.parse().unwrap_or(15),
         })
     }
     pub fn view(&self, db: &Db) -> Result<V> {
         Ok(
-            json!({"url":self.url,"username":self.user,"user":self.user,"enabled":self.enabled,"sync_minutes":self.minutes,"has_password":!self.pass.is_empty(),"last_sync":db.json("qbit_last_sync")?}),
+            json!({"url":self.url,"username":self.user,"user":self.user,"enabled":self.enabled,"sync_minutes":self.minutes,"has_password":!self.pass.is_empty(),"last_sync":db.json("qbit_last_sync")?,"ignore_zero_downloaded":self.ignore_zero_downloaded}),
         )
     }
     pub fn apply(&mut self, v: &V) -> Result<()> {
@@ -75,6 +79,10 @@ impl Settings {
             self.url = url.trim().trim_end_matches('/').into();
         }
         self.enabled = v["enabled"].as_bool().unwrap_or(self.enabled);
+        if let Some(ignore) = v.get("ignore_zero_downloaded") {
+            self.ignore_zero_downloaded =
+                ignore.as_bool().ok_or_else(|| bad("Invalid 0B filter"))?;
+        }
         if !self.url.is_empty() || self.enabled {
             config::base(&self.url)?;
         }
@@ -100,6 +108,14 @@ impl Settings {
             ("qbit_user", &self.user),
             ("qbit_pass", &self.pass),
             ("qbit_enabled", if self.enabled { "1" } else { "0" }),
+            (
+                "qbit_ignore_zero",
+                if self.ignore_zero_downloaded {
+                    "1"
+                } else {
+                    "0"
+                },
+            ),
             ("qbit_sync_minutes", &self.minutes.to_string()),
         ])
     }
@@ -110,6 +126,7 @@ struct Torrent {
     name: String,
     hash: String,
     tracker: String,
+    state: String,
     completion_on: i64,
     added_on: i64,
     downloaded: i64,
@@ -118,7 +135,10 @@ fn time(t: i64) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(t, 0).filter(|_| t > 0)
 }
 impl Torrent {
-    fn download(&self) -> Option<DateTime<Utc>> {
+    fn download(&self, ignore_zero: bool) -> Option<DateTime<Utc>> {
+        if ignore_zero && self.downloaded <= 0 {
+            return None;
+        }
         time(self.completion_on).or_else(|| {
             if self.downloaded > 0 {
                 time(self.added_on)
@@ -131,16 +151,25 @@ impl Torrent {
 #[derive(Default, Serialize)]
 struct Stats {
     torrent_count: usize,
+    seeding_count: usize,
+    error_count: usize,
     last_completed: Option<DateTime<Utc>>,
     last_added: Option<DateTime<Utc>>,
     last_download: Option<DateTime<Utc>>,
     last_torrent_name: Option<String>,
 }
 impl Stats {
-    fn observe(&mut self, t: &Torrent) {
+    fn observe(&mut self, t: &Torrent, ignore_zero: bool) {
         self.torrent_count += 1;
+        match t.state.as_str() {
+            "uploading" | "stalledUP" | "forcedUP" | "queuedUP" | "checkingUP" => {
+                self.seeding_count += 1
+            }
+            "error" | "missingFiles" => self.error_count += 1,
+            _ => {}
+        }
         let added = time(t.added_on);
-        let download = t.download();
+        let download = t.download(ignore_zero);
         if download > self.last_download
             || (download.is_none() && self.last_download.is_none() && added > self.last_added)
         {
@@ -170,10 +199,12 @@ async fn response(r: reqwest::RequestBuilder) -> Result<reqwest::Response> {
             upstream("qBittorrent request failed. Check the WebUI address and credentials.")
         })
 }
-async fn scan(set: &Settings, cfg: &Config, test: bool) -> Result<Scan> {
-    config::base(&set.url)?;
-    let client = client(true)?;
-    let api = format!("{}/api/v2", set.url);
+#[derive(Default)]
+pub struct Runtime {
+    session: Option<((String, String, String), reqwest::Client)>,
+    hosts: HashMap<String, Vec<String>>,
+}
+async fn login(client: &reqwest::Client, set: &Settings, api: &str) -> Result<()> {
     if !set.user.is_empty() || !set.pass.is_empty() {
         let r = response(
             client
@@ -186,8 +217,62 @@ async fn scan(set: &Settings, cfg: &Config, test: bool) -> Result<Scan> {
             return Err(upstream("qBittorrent login failed"));
         }
     }
+    Ok(())
+}
+async fn get(
+    client: &reqwest::Client,
+    set: &Settings,
+    api: &str,
+    path: &str,
+) -> Result<reqwest::Response> {
+    let url = format!("{api}/{path}");
+    let r = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|_| upstream("qBittorrent request failed"))?;
+    if matches!(r.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+        login(client, set, api).await?;
+        return response(client.get(url)).await;
+    }
+    if !r.status().is_success() {
+        return Err(upstream("qBittorrent request failed"));
+    }
+    Ok(r)
+}
+async fn resolve(
+    client: reqwest::Client,
+    url: String,
+    hash: String,
+) -> Result<(String, Vec<String>)> {
+    let items: Vec<V> = response(client.get(url).query(&[("hash", &hash)]))
+        .await?
+        .json()
+        .await
+        .map_err(|_| upstream("Invalid announce list"))?;
+    let hosts = items
+        .iter()
+        .filter_map(|item| announce_host(s(&item["url"])))
+        .collect::<BTreeSet<_>>();
+    Ok((hash, hosts.into_iter().collect()))
+}
+async fn scan(a: &App, set: &Settings, cfg: &Config, test: bool) -> Result<Scan> {
+    config::base(&set.url)?;
+    let mut runtime = a.qbit.lock().await;
+    let api = format!("{}/api/v2", set.url);
+    let key = (set.url.clone(), set.user.clone(), set.pass.clone());
+    let client = match &runtime.session {
+        Some((old, client)) if *old == key => client.clone(),
+        _ => {
+            let client = client(true)?;
+            login(&client, set, &api).await?;
+            runtime.session = Some((key, client.clone()));
+            runtime.hosts.clear();
+            client
+        }
+    };
     let version = if test {
-        response(client.get(format!("{api}/app/version")))
+        get(&client, set, &api, "app/version")
             .await?
             .text()
             .await
@@ -195,7 +280,7 @@ async fn scan(set: &Settings, cfg: &Config, test: bool) -> Result<Scan> {
     } else {
         String::new()
     };
-    let list: Vec<Torrent> = response(client.get(format!("{api}/torrents/info")))
+    let list: Vec<Torrent> = get(&client, set, &api, "torrents/info")
         .await?
         .json()
         .await
@@ -206,48 +291,72 @@ async fn scan(set: &Settings, cfg: &Config, test: bool) -> Result<Scan> {
         linked: BTreeMap::new(),
         version,
     };
-    for t in list {
-        let mut hosts = BTreeSet::new();
-        if let Some(h) = announce_host(&t.tracker) {
-            hosts.insert(h);
-        } else if !t.hash.is_empty() {
-            let trackers: Vec<V> = response(
-                client
-                    .get(format!("{api}/torrents/trackers"))
-                    .query(&[("hash", &t.hash)]),
-            )
-            .await?
-            .json()
-            .await
-            .map_err(|_| upstream("Invalid announce list"))?;
-            for item in trackers {
-                if let Some(h) = announce_host(s(&item["url"])) {
-                    hosts.insert(h);
-                }
-            }
+    let direct: Vec<_> = list.iter().map(|t| announce_host(&t.tracker)).collect();
+    let missing: BTreeSet<_> = list
+        .iter()
+        .zip(&direct)
+        .filter(|(t, h)| h.is_none() && !t.hash.is_empty() && !runtime.hosts.contains_key(&t.hash))
+        .map(|(t, _)| t.hash.clone())
+        .collect();
+    let mut missing = missing.into_iter();
+    let mut jobs = JoinSet::new();
+    loop {
+        while jobs.len() < 8 {
+            let Some(hash) = missing.next() else { break };
+            jobs.spawn(resolve(
+                client.clone(),
+                format!("{api}/torrents/trackers"),
+                hash,
+            ));
         }
+        let Some(result) = jobs.join_next().await else {
+            break;
+        };
+        let (hash, hosts) = result.map_err(|_| upstream("Announce lookup failed"))??;
+        runtime.hosts.insert(hash, hosts);
+    }
+    for (t, h) in list.iter().zip(&direct) {
+        let hosts = match h {
+            Some(h) => std::slice::from_ref(h),
+            None => runtime
+                .hosts
+                .get(&t.hash)
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+        };
         for tr in &cfg.trackers {
             if tr.announce_urls.iter().any(|h| hosts.contains(h)) {
-                out.linked.entry(tr.id.clone()).or_default().observe(&t);
+                out.linked
+                    .entry(tr.id.clone())
+                    .or_default()
+                    .observe(t, set.ignore_zero_downloaded);
             }
         }
         for h in hosts {
-            out.hosts.entry(h).or_default().observe(&t);
+            out.hosts
+                .entry(h.clone())
+                .or_default()
+                .observe(t, set.ignore_zero_downloaded);
         }
+    }
+    if runtime.hosts.len() > 25_000 {
+        runtime.hosts.clear();
     }
     Ok(out)
 }
 pub async fn test(a: &App, v: &V) -> Result<V> {
     let mut set = Settings::load(&a.db)?;
     set.apply(v)?;
-    let scan = scan(&set, &a.config.read()?, true).await?;
-    Ok(
-        json!({"ok":true,"version":scan.version.trim(),"torrent_count":scan.count,"announce_count":scan.hosts.len()}),
-    )
+    let scan = scan(a, &set, &a.config.read()?, true).await?;
+    let mut result = json!({"ok":true,"version":scan.version.trim(),"torrent_count":scan.count,"announce_count":scan.hosts.len()});
+    if v.get("ignore_zero_downloaded").is_some() || set.ignore_zero_downloaded {
+        result["ignore_zero_downloaded"] = json!(set.ignore_zero_downloaded);
+    }
+    Ok(result)
 }
 pub async fn announces(a: &App) -> Result<V> {
     let cfg = a.config.read()?;
-    let scan = scan(&Settings::load(&a.db)?, &cfg, false).await?;
+    let scan = scan(a, &Settings::load(&a.db)?, &cfg, false).await?;
     let mut result = vec![];
     for (host, stats) in scan.hosts {
         let linked = cfg
@@ -259,13 +368,22 @@ pub async fn announces(a: &App) -> Result<V> {
         row["sample_url"] = json!(host);
         row["matched_tracker_id"] = json!(linked.map(|t| &t.id));
         row["matched_tracker_name"] = json!(linked.map(|t| &t.name));
+        if linked.is_none()
+            && let Some(t) = cfg.trackers.iter().find(|t| {
+                import::same_site(&host, &t.host)
+                    || t.extra_hosts.iter().any(|h| import::same_site(&host, h))
+            })
+        {
+            row["suggested_tracker_id"] = json!(t.id);
+            row["suggested_tracker_name"] = json!(t.name);
+        }
         result.push(row);
     }
     Ok(V::Array(result))
 }
 async fn update(a: &App) -> Result<V> {
     let cfg = a.config.read()?;
-    let mut scan = scan(&Settings::load(&a.db)?, &cfg, false).await?;
+    let mut scan = scan(a, &Settings::load(&a.db)?, &cfg, false).await?;
     let mut updated = vec![];
     for t in &cfg.trackers {
         let stats = scan.linked.remove(&t.id).unwrap_or_default();

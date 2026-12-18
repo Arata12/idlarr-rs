@@ -38,7 +38,10 @@ pub struct Tracker {
     pub name: String,
     pub url: String,
     pub host: String,
+    pub extra_hosts: Vec<String>,
     pub inactivity_days: i64,
+    pub download_days: i64,
+    pub min_seeding: u32,
     pub verified: bool,
     pub immune: bool,
     pub immune_reason: String,
@@ -90,6 +93,16 @@ pub fn host(u: &Url) -> String {
         .trim_end_matches('.')
         .trim_start_matches("www.")
         .to_owned()
+}
+fn hostname(raw: &str) -> Result<String> {
+    if raw.contains(['/', '@', '?', '#', '\\', '*', ':']) || raw.chars().any(char::is_whitespace) {
+        return Err(bad("Enter a hostname without scheme, port or path"));
+    }
+    let h = host(&http(&format!("https://{raw}"))?);
+    if h.is_empty() || h.contains('*') {
+        return Err(bad("Invalid hostname"));
+    }
+    Ok(h)
 }
 pub fn selector(sel: &str) -> bool {
     const BROAD: &str = "* :root html head body div span a p main header nav footer section article aside ul ol li img button input form table tr td svg script";
@@ -174,13 +187,16 @@ impl Config {
                 }
             }
             if !t.host.is_empty() {
-                if t.host.contains(['/', '@', '?', '#', '\\', '*', ':'])
-                    || t.host.chars().any(char::is_whitespace)
-                {
-                    return Err(bad("Enter a hostname without scheme, port or path"));
-                }
-                t.host = host(&http(&format!("https://{}", t.host))?);
+                t.host = hostname(&t.host)?;
             }
+            let mut mirrors = vec![];
+            for raw in &t.extra_hosts {
+                let h = hostname(raw)?;
+                if h != t.host && !mirrors.contains(&h) {
+                    mirrors.push(h);
+                }
+            }
+            t.extra_hosts = mirrors;
             if item.get("inactivity_days").is_none() {
                 t.inactivity_days = d.inactivity_days;
             }
@@ -188,6 +204,11 @@ impl Config {
                 t.alert_at_pct = d.alert_at_pct;
             }
             limits(t.inactivity_days, t.alert_at_pct)?;
+            if !(0..=3650).contains(&t.download_days) || t.min_seeding > 100_000 {
+                return Err(bad(
+                    "Download limit must be 0–3650 and min seeding 0–100000",
+                ));
+            }
             if item.get("activity_mode").is_none() {
                 t.activity_mode = "login".into();
             }
@@ -336,7 +357,15 @@ impl Store {
         let old = self.load(&mut lock)?;
         let mut doc = old.doc.clone();
         let result = action(&mut doc)?;
-        Config::validate(&mut doc)?;
+        let cfg = Config::validate(&mut doc)?;
+        for (i, t) in cfg.trackers.iter().enumerate() {
+            let entry = &mut doc["trackers"][i];
+            if entry.get("extra_hosts").is_some()
+                && entry["extra_hosts"] != old.doc["trackers"][i]["extra_hosts"]
+            {
+                entry["extra_hosts"] = json!(t.extra_hosts);
+            }
+        }
         if doc != old.doc {
             self.write(&render_edit(old, &doc)?)?;
             *lock = None;
@@ -456,7 +485,16 @@ fn patch_fields(lines: &mut Vec<String>, old: &V, new: &V, pad: &str) -> Option<
             continue;
         }
         let prefix = format!("{pad}{k}:");
-        if let Some(line) = lines.iter_mut().find(|l| l.starts_with(&prefix)) {
+        if let Some(i) = lines.iter().position(|l| l.starts_with(&prefix)) {
+            if old[k].is_array() && lines[i][prefix.len()..].trim().is_empty() {
+                while lines
+                    .get(i + 1)
+                    .is_some_and(|l| l.starts_with(pad) && l.trim_start().starts_with("- "))
+                {
+                    lines.remove(i + 1);
+                }
+            }
+            let line = &mut lines[i];
             let suffix = line
                 .split_once(" #")
                 .filter(|(before, _)| !before.contains(['\'', '"']))

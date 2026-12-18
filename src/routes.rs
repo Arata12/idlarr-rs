@@ -26,6 +26,7 @@ pub fn router(a: App) -> Router {
             get(|State(a): A| async move { auth::info(&a.db).map(Json) }).post(auth::configure),
         )
         .route("/api/apikey", post(regenerate))
+        .route("/api/token", post(rotate_token))
         .route("/api/status", get(status))
         .route("/api/summary", get(summary))
         .route("/api/history/{id}", get(history))
@@ -55,8 +56,12 @@ pub fn router(a: App) -> Router {
 async fn ping(State(a): A, Json(v): Json<V>) -> Api {
     logic::ping(&a, &v).map(Json)
 }
-async fn status(State(a): A) -> Result<Json<Vec<V>>> {
-    logic::statuses(&a).map(Json)
+async fn status(State(a): A, key: Option<axum::Extension<auth::ReadOnly>>) -> Result<Json<Vec<V>>> {
+    let mut rows = logic::statuses(&a)?;
+    if key.is_some() {
+        rows.iter_mut().for_each(logic::redact);
+    }
+    Ok(Json(rows))
 }
 async fn summary(State(a): A) -> Api {
     logic::summary(&a).map(Json)
@@ -131,6 +136,21 @@ async fn regenerate(State(a): A) -> Api {
     a.db.set("api_key", &key)?;
     Ok(Json(json!({"api_key":key})))
 }
+async fn rotate_token(State(a): A) -> Api {
+    if a.token_locked {
+        return Err(conflict(
+            "Token is set via IDLARR_TOKEN environment variable",
+        ));
+    }
+    let cfg = a.config.read()?;
+    let mut token = a.token.write().unwrap();
+    let next = secret();
+    a.db.set("idlarr_token", &next)?;
+    *token = next;
+    Ok(Json(
+        json!({"token_rotated":true,"script_url":userscript::script_url(&cfg,&token)}),
+    ))
+}
 async fn history(
     State(a): A,
     Path(id): Id,
@@ -142,7 +162,12 @@ async fn history(
         .get("limit")
         .and_then(|v| v.parse().ok())
         .unwrap_or(5);
-    Ok(Json(json!(a.db.history(&id, limit, cfg.tz, false)?)))
+    Ok(Json(json!(a.db.history(
+        &id,
+        limit,
+        cfg.tz,
+        db::History::List
+    )?)))
 }
 fn fields(v: &V, allowed: &V) -> Result<V> {
     let mut out = json!({});
@@ -240,10 +265,15 @@ async fn mark(State(a): A, Path(id): Id, body: Bytes) -> Api {
     a.db.del(&format!("mute_{id}"))?;
     logic::row(&a, &id).map(Json)
 }
-async fn unmark(State(a): A, Path(id): Id) -> Api {
+async fn unmark(State(a): A, Path(id): Id, body: Bytes) -> Api {
     let cfg = a.config.read()?;
     cfg.find(&id)?;
-    let removed = a.db.history(&id, 1, cfg.tz, true)?.pop();
+    let mode = if yes(&optional(&body)?["all"]) {
+        db::History::UndoAny
+    } else {
+        db::History::UndoManual
+    };
+    let removed = a.db.history(&id, 1, cfg.tz, mode)?.pop();
     Ok(Json(json!({"removed":removed,"row":logic::row(&a,&id)?})))
 }
 async fn mute(State(a): A, Path(id): Id, body: Bytes) -> Api {

@@ -17,46 +17,43 @@ pub fn evaluate(db: &Db, cfg: &Config, t: &Tracker, now: DateTime<Utc>) -> Resul
     let (auth, auth_src) = event(db, id, "auth")?;
     let (download, download_src) = event(db, id, "download")?;
     let (visit, _) = event(db, id, "visit")?;
-    let (activity, src, action, noun) = match t.activity_mode.as_str() {
-        "download" => (
-            download,
-            download_src.as_str(),
-            "Download something",
-            "download",
-        ),
-        "either" => (
-            auth.max(download),
-            if download > auth {
-                download_src.as_str()
-            } else {
-                auth_src.as_str()
-            },
-            "Log in or download something",
-            "login or download",
-        ),
-        "both" => match (auth, download) {
-            (Some(a), Some(d)) if a <= d => (Some(a), auth_src.as_str(), "Log in", "login"),
-            (Some(_), Some(d)) => (
-                Some(d),
-                download_src.as_str(),
-                "Download something",
-                "download",
-            ),
-            (Some(_), None) => (None, "", "Download something", "download"),
-            (None, Some(_)) => (None, "", "Log in", "login"),
-            (None, None) => (
-                None,
-                "",
-                "Log in and download something",
-                "login or download",
-            ),
-        },
-        _ => (auth, auth_src.as_str(), "Log in", "login"),
-    };
     let local = |x: DateTime<Utc>| x.with_timezone(&cfg.tz).date_naive();
     let age = |x| (local(now) - local(x)).num_days();
-    let since = activity.map(age);
-    let left = since.filter(|_| !t.immune).map(|d| t.inactivity_days - d);
+    let dl_days = if t.download_days > 0 {
+        t.download_days
+    } else {
+        t.inactivity_days
+    };
+    let login_left = auth.map(|x| t.inactivity_days - age(x));
+    let dl_left = download.map(|x| dl_days - age(x));
+    let mode = t.activity_mode.as_str();
+    let use_download = match mode {
+        "download" => true,
+        "either" => dl_left > login_left || (dl_left == login_left && download > auth),
+        "both" => dl_left.is_some() && (login_left.is_none() || dl_left < login_left),
+        _ => false,
+    };
+    let (activity, src, limit) = if use_download {
+        (download, download_src.as_str(), dl_days)
+    } else {
+        (auth, auth_src.as_str(), t.inactivity_days)
+    };
+    let (action, noun) = match mode {
+        "either" => ("Log in or download something", "login or download"),
+        "both" if activity.is_none() => ("Log in and download something", "login or download"),
+        _ if use_download => ("Download something", "download"),
+        _ => ("Log in", "login"),
+    };
+    let stats = db.json(&format!("qbit_stats_{id}"))?;
+    let seeding = stats["seeding_count"].as_u64().unwrap_or(0);
+    let snoozed = t
+        .snooze_until
+        .parse::<NaiveDate>()
+        .is_ok_and(|d| d >= local(now));
+    let check_seeding = !t.immune && !snoozed && t.min_seeding > 0;
+    let exempt = check_seeding && seeding >= u64::from(t.min_seeding);
+    let mut since = activity.map(age);
+    let mut left = since.filter(|_| !t.immune && !exempt).map(|d| limit - d);
     let stale = t.activity_mode != "download"
         && !(t.activity_mode == "either" && download.is_some_and(|x| age(x) <= 3))
         && visit.is_some_and(|v| {
@@ -66,18 +63,20 @@ pub fn evaluate(db: &Db, cfg: &Config, t: &Tracker, now: DateTime<Utc>) -> Resul
     if s(&blind["sel"]) != t.auth_sel {
         blind = V::Null;
     }
-    let due = (t.inactivity_days as f64 * t.alert_at_pct).ceil() as i64;
-    let (state, priority, reason) = if t.immune {
+    let due = (limit as f64 * t.alert_at_pct).ceil() as i64;
+    let (mut state, mut priority, mut reason) = if t.immune {
         (
             "immune",
             None,
             fallback(t.immune_reason.clone(), "Exempt from inactivity pruning."),
         )
-    } else if t
-        .snooze_until
-        .parse::<NaiveDate>()
-        .is_ok_and(|d| d >= local(now))
-    {
+    } else if exempt {
+        (
+            "immune",
+            None,
+            format!("Seeding {seeding} torrents (min {}).", t.min_seeding),
+        )
+    } else if snoozed {
         (
             "snoozed",
             None,
@@ -131,6 +130,31 @@ pub fn evaluate(db: &Db, cfg: &Config, t: &Tracker, now: DateTime<Utc>) -> Resul
             format!("No {noun} ever recorded. {action} once or mark it manually."),
         )
     };
+    if mode == "both" && auth.is_some() != download.is_some() && !t.immune && !exempt && !snoozed {
+        let missing = if auth.is_none() {
+            "No login ever recorded. Log in once or mark it manually."
+        } else {
+            "No download ever recorded. Download something once or mark it manually."
+        };
+        if state == "ok" {
+            state = "unknown";
+            left = None;
+            since = None;
+            reason = missing.into();
+        } else {
+            reason = format!("{reason} {missing}");
+        }
+    }
+    if check_seeding && !exempt {
+        let min = t.min_seeding;
+        if matches!(state, "ok" | "unknown") {
+            state = "warn";
+            priority = Some("high");
+            reason = format!("Seeding {seeding}/{min} torrents in qBittorrent. {reason}");
+        } else {
+            reason = format!("Seeding {seeding}/{min} torrents. {reason}");
+        }
+    }
     let label = if state != "session" {
         state
     } else if blind.is_null() {
@@ -158,7 +182,7 @@ pub fn evaluate(db: &Db, cfg: &Config, t: &Tracker, now: DateTime<Utc>) -> Resul
     }
     let mut veto = db.json(&format!("veto_{id}"))?;
     let is_loop = loop_path(t, &veto);
-    if t.immune
+    if state == "immune"
         || (!is_loop
             && state != "session"
             && !veto.is_null()
@@ -168,7 +192,6 @@ pub fn evaluate(db: &Db, cfg: &Config, t: &Tracker, now: DateTime<Utc>) -> Resul
     {
         veto = V::Null;
     }
-    let stats = db.json(&format!("qbit_stats_{id}"))?;
     let mut row = json!(t);
     let details = json!({
         "state": state, "label": label, "priority": priority, "reason": reason,
@@ -176,7 +199,10 @@ pub fn evaluate(db: &Db, cfg: &Config, t: &Tracker, now: DateTime<Utc>) -> Resul
         "last_auth": auth, "auth_source": auth_src,
         "last_download": download, "download_source": download_src,
         "last_activity": activity, "activity_source": src,
+        "effective_limit": limit,
         "qbit_torrent_count": stats["torrent_count"].as_u64().unwrap_or(0),
+        "qbit_seeding_count": seeding,
+        "qbit_error_count": stats["error_count"].as_u64().unwrap_or(0),
         "qbit_last_torrent": stats["last_torrent_name"],
         "blind": blind, "veto": veto, "veto_loop": is_loop,
         "muted": muted, "alerting": priority.is_some(),
@@ -231,6 +257,24 @@ pub fn row(a: &App, id: &str) -> Result<V> {
 pub fn name(r: &V) -> &str {
     r["shown_as"].as_str().unwrap_or(s(&r["name"]))
 }
+fn private_id(r: &V) -> V {
+    json!(format!(
+        "private-{}",
+        &hex::encode(Sha256::digest(s(&r["id"])))[..10]
+    ))
+}
+pub fn redact(r: &mut V) {
+    if !r["shown_as"].is_null() {
+        r["id"] = private_id(r);
+        r["name"] = r["shown_as"].clone();
+        for k in ["url", "host", "notes", "alias"] {
+            r[k] = json!("");
+        }
+        r["extra_hosts"] = json!([]);
+        r["announce_urls"] = json!([]);
+        r["qbit_last_torrent"] = V::Null;
+    }
+}
 pub fn summary(a: &App) -> Result<V> {
     let rows = statuses(a)?;
     let mut counts = json!({});
@@ -241,10 +285,7 @@ pub fn summary(a: &App) -> Result<V> {
         let id = if r["shown_as"].is_null() {
             r["id"].clone()
         } else {
-            json!(format!(
-                "private-{}",
-                &hex::encode(Sha256::digest(s(&r["id"])))[..10]
-            ))
+            private_id(r)
         };
         json!({"id":id,"name":name(r),"days_left":r["days_left"]})
     };

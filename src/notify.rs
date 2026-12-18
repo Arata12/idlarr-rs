@@ -168,30 +168,66 @@ fn request(
         _ => return Err(bad("Unsupported notification scheme")),
     })
 }
-pub async fn send(
-    a: &App,
-    urls: Vec<String>,
-    title: &str,
-    body: &str,
-    priority: &str,
-) -> Result<usize> {
-    if urls.is_empty() {
-        return Err(bad("No destinations configured"));
-    }
-    let mut failures = 0;
-    for url in &urls {
-        let accepted = match request(&a.client, url, title, body, priority) {
-            Ok(r) => r.send().await.is_ok_and(|r| r.status().is_success()),
-            Err(_) => false,
-        };
-        if !accepted {
-            failures += 1;
+#[derive(Default)]
+pub struct Delivery {
+    pub delivered: usize,
+    pub failures: Vec<String>,
+}
+impl Delivery {
+    pub fn result(&self) -> Result<usize> {
+        if !self.failures.is_empty() {
+            return Err(upstream(&format!(
+                "{} delivered, {} failed ({})",
+                self.delivered,
+                self.failures.len(),
+                self.failures.join(", ")
+            )));
         }
+        if self.delivered == 0 {
+            return Err(bad("No destinations configured"));
+        }
+        Ok(self.delivered)
     }
-    if failures != 0 {
-        return Err(upstream("One or more destinations refused the message"));
+}
+pub async fn send(a: &App, urls: Vec<String>, title: &str, body: &str, priority: &str) -> Delivery {
+    let mut report = Delivery::default();
+    for url in &urls {
+        let scheme = url
+            .split_once("://")
+            .map(|(s, _)| s)
+            .filter(|s| {
+                matches!(
+                    *s,
+                    "discord"
+                        | "tgram"
+                        | "pover"
+                        | "ntfy"
+                        | "ntfys"
+                        | "gotify"
+                        | "gotifys"
+                        | "webhook"
+                        | "webhooks"
+                        | "http"
+                        | "https"
+                        | "apprise"
+                        | "apprises"
+                )
+            })
+            .unwrap_or("unknown");
+        let error = match request(&a.client, url, title, body, priority) {
+            Ok(req) => match req.send().await {
+                Ok(r) if r.status().is_success() => {
+                    report.delivered += 1;
+                    continue;
+                }
+                Ok(r) => format!("HTTP {}", r.status().as_u16()),
+                Err(_) => "network error".into(),
+            },
+            Err(_) => "invalid destination".into(),
+        };
+        report.failures.push(format!("{scheme}: {error}"));
     }
-    Ok(urls.len())
+    report
 }
 pub async fn test(a: &App, id: Option<&str>) -> Result<V> {
     let urls = if let Some(id) = id {
@@ -210,7 +246,8 @@ pub async fn test(a: &App, id: Option<&str>) -> Result<V> {
         "If you can read this, Idlarr can reach you.",
         "default",
     )
-    .await?;
+    .await
+    .result()?;
     Ok(json!({"ok":true,"destinations":n}))
 }
 

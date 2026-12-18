@@ -71,7 +71,7 @@ pub async fn run_daily_check(a: &App, manual: bool) -> Result<V> {
             format!("{} trackers need attention", due.len())
         };
         let sent = notify::send(a, notify::urls(a)?, &title, &body, priority).await;
-        if sent.is_ok() {
+        if sent.delivered > 0 {
             for r in &due {
                 a.db.set(
                     &format!("alerted_{}", s(&r["id"])),
@@ -79,7 +79,8 @@ pub async fn run_daily_check(a: &App, manual: bool) -> Result<V> {
                 )?;
             }
         }
-        sent.map(|_| format!("{} alerts, {held} repeats held back", due.len()))
+        sent.result()
+            .map(|_| format!("{} alerts, {held} repeats held back", due.len()))
     };
     note(a, &cfg, "alert", result)?;
     a.db.set("last_check", &today)?;
@@ -135,10 +136,10 @@ async fn heartbeat(a: &App, cfg: &Config, rows: &[V]) -> Result<()> {
         body.push_str(&format!("\n{name} {rung} in {n}d"));
     }
     let result = notify::send(a, notify::urls(a)?, "Idlarr still alive", &body, "default").await;
-    if result.is_ok() {
+    if result.delivered > 0 {
         a.db.set("last_alive_push", &iso(Utc::now()))?;
     }
-    note(a, cfg, "heartbeat", result.map(|_| "sent".into()))?;
+    note(a, cfg, "heartbeat", result.result().map(|_| "sent".into()))?;
     Ok(())
 }
 pub(crate) async fn tick(a: &App) -> Result<()> {

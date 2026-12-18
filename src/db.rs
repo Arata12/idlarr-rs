@@ -7,6 +7,11 @@ use std::{
 
 pub struct Db(pub Mutex<Connection>);
 pub type Event = (DateTime<Utc>, String);
+pub enum History {
+    List,
+    UndoManual,
+    UndoAny,
+}
 pub fn private(path: &Path) -> Result<fs::File> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -24,6 +29,9 @@ impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         private(path)?;
         let c = Connection::open(path)?;
+        c.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;",
+        )?;
         c.execute_batch("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT,tracker_id TEXT NOT NULL,kind TEXT NOT NULL,ts TEXT NOT NULL,source TEXT DEFAULT '');
  CREATE INDEX IF NOT EXISTS idx_events_lookup ON events(tracker_id,kind,ts DESC);
  CREATE TABLE IF NOT EXISTS state(k TEXT PRIMARY KEY,v TEXT);")?;
@@ -88,10 +96,22 @@ impl Db {
         )?;
         Ok(true)
     }
-    pub fn history(&self, id: &str, limit: i64, tz: chrono_tz::Tz, remove: bool) -> Result<Vec<V>> {
+    pub fn history(
+        &self,
+        id: &str,
+        limit: i64,
+        tz: chrono_tz::Tz,
+        mode: History,
+    ) -> Result<Vec<V>> {
         let c = self.0.lock().unwrap();
-        let mut q=c.prepare("SELECT id,ts,kind,source FROM events WHERE tracker_id=? AND kind IN ('auth','download') ORDER BY ts DESC,id DESC LIMIT ?")?;
-        let mut rows = q.query(params![id, limit.clamp(1, 25)])?;
+        let mut q = c.prepare("SELECT id,ts,kind,coalesce(source,'') FROM events
+            WHERE tracker_id=? AND kind IN ('auth','download') AND (? OR coalesce(source,'')='manual')
+            ORDER BY ts DESC,id DESC LIMIT ?")?;
+        let mut rows = q.query(params![
+            id,
+            !matches!(mode, History::UndoManual),
+            limit.clamp(1, 25)
+        ])?;
         let mut out = vec![];
         while let Some(r) = rows.next()? {
             let ts: String = r.get(1)?;
@@ -100,7 +120,7 @@ impl Db {
                 .map_err(|_| bad("Invalid event time"))?
                 .with_timezone(&tz);
             out.push(json!({"ts":ts,"kind":r.get::<_,String>(2)?,"source":r.get::<_,String>(3)?,"date":t.format("%Y-%m-%d").to_string(),"time":t.format("%H:%M").to_string()}));
-            if remove {
+            if !matches!(mode, History::List) {
                 c.execute("DELETE FROM events WHERE id=?", [r.get::<_, i64>(0)?])?;
                 break;
             }
