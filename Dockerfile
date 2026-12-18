@@ -2,12 +2,15 @@
 # Match glibc versions across both stages.
 FROM rust:1-slim-bookworm AS builder
 WORKDIR /app
-COPY Cargo.toml Cargo.lock idlarr.user.js ./
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir src && echo 'fn main() {}' > src/main.rs \
+    && cargo build --locked --release \
+    && cargo clean --release -p idlarr \
+    && rm -rf src
+COPY idlarr.user.js ./
 COPY src ./src
 COPY templates ./templates
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/app/target \
-    cargo build --locked --release && cp target/release/idlarr /idlarr
+RUN cargo build --locked --release && cp target/release/idlarr /idlarr
 
 FROM debian:bookworm-slim
 ARG PUID=1001
