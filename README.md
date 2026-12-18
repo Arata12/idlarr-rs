@@ -3,7 +3,7 @@
 [![tests](https://github.com/Arata12/idlarr-rs/actions/workflows/tests.yml/badge.svg)](https://github.com/Arata12/idlarr-rs/actions/workflows/tests.yml)
 [![publish](https://github.com/Arata12/idlarr-rs/actions/workflows/publish.yml/badge.svg)](https://github.com/Arata12/idlarr-rs/actions/workflows/publish.yml)
 
-Passive private-tracker inactivity watchdog written in Rust.
+Passive private-tracker inactivity watchdog written in Rust, originally inspired by [b00pb0p/idlarr](https://github.com/b00pb0p/idlarr).
 
 Tracks logins from a browser userscript and downloads from qBittorrent WebUI. Never contacts trackers directly.
 
