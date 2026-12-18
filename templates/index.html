@@ -162,7 +162,7 @@
   tr.row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   /* !important because tr.row is display:grid, which a plain display:none
      loses to on specificity. */
-  tr.row.off{display:none!important}
+  tr.row.off,tr.row.off+tr.drawer{display:none!important}
   .nomatch{display:none;padding:26px 0 4px;text-align:center;color:var(--dim);
     font-family:var(--body);font-size:13px}
   .nomatch.show{display:block}
@@ -693,6 +693,7 @@ __SHEET__
 
 <script>
 (function(){
+ const byId=id=>document.getElementById(id);
  const hostList=value=>value.split(',').map(x=>x.trim()).filter(Boolean);
  const tb=document.querySelector('tbody');
 
@@ -715,6 +716,7 @@ __SHEET__
 
  function schedule(d){
    if(d.immune)return '<div><span>Exempt &mdash; no alert will ever fire.</span></div>';
+   if(d.state==='immune')return '<div><span>'+hesc(d.reason)+'</span></div>';
    if(d.days_left===null)
      return '<div><span>No qualifying activity recorded, so there is no baseline to schedule from.</span></div>';
    let out='';
@@ -729,16 +731,17 @@ __SHEET__
    return out;
  }
 
- function paint(tr,d){
+ function paint(tr,d,batch=false){
+   const limit=d.effective_limit;
    tr.style.setProperty('--c','var(--'+d.state+')');
    tr.querySelector('td.st').title=d.reason;
    tr.dataset.st=RANK[d.state]; tr.dataset.state=d.state;
    tr.dataset.left=d.days_left===null?'':d.days_left;
-   tr.dataset.lim=d.inactivity_days; tr.dataset.seen=d.days_since===null?'':d.days_since;
+   tr.dataset.lim=limit; tr.dataset.seen=d.days_since===null?'':d.days_since;
    tr.dataset.immune=d.immune?'1':''; tr.dataset.verified=d.verified?'1':'';
    tr.dataset.reason=d.immune_reason||'';
    tr.dataset.el=d.days_since===null?'0':
-     Math.min(100,Math.max(0,d.days_since/Math.max(d.inactivity_days,1)*100)).toFixed(2);
+     Math.min(100,Math.max(0,d.days_since/limit*100)).toFixed(2);
    tr.querySelector('td.st').textContent=d.immune&&d.immune_reason?d.immune_reason
      :(d.label||SLBL[d.state]||d.state);
 
@@ -751,20 +754,21 @@ __SHEET__
      m.title="Alerts muted until this tracker's state changes. Open the row to unmute.";
      m.innerHTML=MUTE_SVG;tr.querySelector('td.nm').insertBefore(m,tr.querySelector('td.nm .m2'));}
 
-   const big=(d.immune||d.days_left===null)?'\u2014':Math.abs(d.days_left);
+   const big=(d.state==='immune'||d.days_left===null)?'\u2014':Math.abs(d.days_left);
    tr.querySelector('td.n').innerHTML=big+'<small>'+(LABEL[d.state]||'')+'</small>';
-   tr.querySelector('.elm').textContent=ago(d.days_since)+' \u00b7 '+d.inactivity_days+'d';
-   const p=d.days_since===null?0:Math.min(100,Math.max(3,(1-d.days_left/d.inactivity_days)*100));
-   tr.querySelector('.meter i').style.setProperty('--p',(d.immune?0:p).toFixed(0)+'%');
-   tr.querySelector('.meter').classList.toggle('none',!!d.immune);
+   tr.querySelector('.elm').textContent=ago(d.days_since)+' \u00b7 '+limit+'d';
+   const p=(d.state==='immune'||d.days_since===null)?0:Math.min(100,Math.max(3,d.days_since/limit*100));
+   tr.querySelector('.meter i').style.setProperty('--p',p.toFixed(0)+'%');
+   tr.querySelector('.meter').classList.toggle('none',d.state==='immune');
    const q=tr.querySelector('.q');
-   if(q)q.style.display=(d.verified||d.immune)?'none':'';
+   if(q)q.style.display=(d.verified||d.state==='immune')?'none':'';
 
    const sw=tr.querySelector('.sw'); if(sw)sw.textContent=d.software||'';
 
    const lnk=tr.querySelector('td.nm a');
    if(lnk){if(d.url)lnk.href=d.url;else lnk.removeAttribute('href');}
-   tr.dataset.q=[d.id,d.name,d.url,d.host,d.software,d.notes,d.alias,...d.announce_urls].join(' ').toLowerCase();
+   tr.dataset.nm=lnk.textContent=d.name;
+   tr.dataset.q=[d.id,d.name,d.url,d.host,d.software,d.notes,d.alias,d.activity_mode,...d.announce_urls,...(d.extra_hosts||[])].join(' ').toLowerCase();
    const nm=tr.querySelector('td.nm'), had=nm.querySelector('.note');
    const has=!!(d.notes||'').trim();
    if(has&&!had){
@@ -778,9 +782,13 @@ __SHEET__
    if(had&&!has)had.remove();
    const mark=nm.querySelector('.note');
    if(mark)mark.title=d.notes||'';
+   if(batch)return;
    tr.classList.remove('flash');void tr.offsetWidth;tr.classList.add('flash');
-   const current=[...tb.querySelectorAll('tr.row')].map(r=>JSON.parse(r.dataset.row));
+   updateLegend([...tb.querySelectorAll('tr.row')].map(r=>JSON.parse(r.dataset.row)));
+ }
+ function updateLegend(current){
    retitle(current);
+   legendEl.querySelector('.tot b').textContent=current.length;
    for(const [index,state] of Object.keys(RANK).entries()){
      const chip=legendEl.children[index+1],n=current.filter(x=>x.state===state).length;
      chip.querySelector('b').textContent=n;
@@ -790,6 +798,11 @@ __SHEET__
    }
  }
 
+ function qbInfo(d){
+   const last=d.qbit_last_torrent&&d.shown_as!=null?'Hidden (discreet)':d.qbit_last_torrent||'No match';
+   return d.qbit_torrent_count+' torrents · '+d.qbit_seeding_count+' seeding · '+d.qbit_error_count+' errors<br>'
+     +hesc(last)+'<br>Last download · '+(d.last_download?hesc(new Date(d.last_download).toLocaleString())+' ('+hesc(d.download_source)+')':'never');
+ }
  function drawer(tr){
    const d=JSON.parse(tr.dataset.row), imm=!!d.immune;
    const el=document.createElement('tr'); el.className='drawer';
@@ -831,6 +844,8 @@ __SHEET__
     +'<div class="r"><label>Limit</label><div class="c">'
     +'<input class="lim w-num" type="text" inputmode="numeric" value="'
     +d.inactivity_days+'"'+(imm?' disabled':'')+'><em>days</em></div></div>'
+    +'<div class="r"><label>Download limit</label><div class="c"><input class="w-num" data-field="download_days" type="number" min="0" max="3650" value="'+(d.download_days||'')+'"><em>days · blank or 0 uses Limit</em></div></div>'
+    +'<div class="r"><label>Min seeding</label><div class="c"><input class="w-num" data-field="min_seeding" type="number" min="0" max="100000" value="'+(d.min_seeding||0)+'"><em>torrents · 0 disables</em></div></div>'
     +'<div class="r"><label>Alert at</label><div class="c">'
     +'<select class="pct w-num">'+pctOpts(d.alert_at_pct||0.65)+'</select>'
     +'<em>of the limit before <b>due</b> fires</em></div></div>'
@@ -850,8 +865,8 @@ __SHEET__
     +'member sees."></div></div>'
     +'<div class="r"><label>Activity</label><div class="c"><select data-field="activity_mode">'+
        ['login','download','either','both'].map(m=>'<option'+(m===d.activity_mode?' selected':'')+'>'+m+'</option>').join('')+'</select></div></div>'
-    +[['host','Host',d.host],['software','Software',d.software],['announce_urls','Announces',d.announce_urls.join(', ')]].map(([field,label,value])=>
-       '<div class="r"><label>'+label+'</label><div class="c"><input class="w-grow" data-field="'+field+'" value="'+hesc(value)+'" placeholder="'+(field==='announce_urls'?'Comma-separated hosts':'')+'"></div></div>').join('')
+    +[['host','Host',d.host],['extra_hosts','Mirrors',d.extra_hosts||[]],['software','Software',d.software],['announce_urls','Announces',d.announce_urls]].map(([field,label,value])=>
+       '<div class="r"><label>'+label+'</label><div class="c"><input class="w-grow" data-field="'+field+'" value="'+hesc(Array.isArray(value)?value.join(', '):value)+'" placeholder="'+(Array.isArray(value)?'Comma-separated hosts':'')+'"></div></div>').join('')
     +'<div class="r"><label>Notes</label><div class="c">'
     +'<input class="nts w-grow" value="'+hesc(d.notes||'')
     +'" placeholder="Account notes"></div></div>'
@@ -882,7 +897,7 @@ __SHEET__
     +'<button class="lk del">Remove</button></div></div>'
     +'</div><div class="msg"></div></div>'
     +'<div><div class="dh">alert schedule</div><div class="sched">'+schedule(d)+'</div></div>'
-    +'<div><div class="dh">qBittorrent</div><p class="qbInfo">'+d.qbit_torrent_count+' torrents · '+hesc(d.qbit_last_torrent||'No match')+'<br>Last download · '+(d.last_download?hesc(new Date(d.last_download).toLocaleString())+' ('+hesc(d.download_source)+')':'never')+'</p>'
+    +'<div><div class="dh">qBittorrent</div><p class="qbInfo">'+qbInfo(d)+'</p>'
     +'<div class="dh">activity history</div><div class="hist">'
     +'<div><span>loading…</span></div></div></div></div></td>';
    tr.after(el); tr.classList.add('open');
@@ -892,6 +907,7 @@ __SHEET__
    const refresh=row=>{tr.dataset.row=JSON.stringify(row);paint(tr,row);
      const host=el.querySelector('[data-field="host"]');
      if(host&&host!==document.activeElement)host.value=row.host||'';
+     el.querySelector('.qbInfo').innerHTML=qbInfo(row);
      el.querySelector('.sched').innerHTML=schedule(row);};
 
    fetch('/api/history/'+d.id).then(r=>r.json()).then(rows=>{
@@ -1029,9 +1045,11 @@ __SHEET__
      input.onchange=async()=>{
        const key=input.dataset.field;
        try{
-         const value=key==='announce_urls'?hostList(input.value):input.value;
+         const hosts=key==='announce_urls'||key==='extra_hosts';
+         if(!input.reportValidity())return;
+         const value=hosts?hostList(input.value):input.type==='number'?Number(input.value):input.value;
          const r=await post('/api/limit/'+d.id,{[key]:value});
-         input.value=key==='announce_urls'?r[key].join(', '):r[key];
+         input.value=hosts?(r[key]||[]).join(', '):(key==='download_days'&&!r[key])?'':(r[key]??(key==='min_seeding'?0:''));
          refresh(r);msg('Saved','good');
        }catch(e){msg(e.message,'bad');}
      };
@@ -1058,7 +1076,7 @@ __SHEET__
 
    el.querySelector('.undo').addEventListener('click',()=>{
      post('/api/unmark/'+d.id).then(res=>{
-       if(!res.removed){msg('no activity to undo','bad');return;}
+       if(!res.removed){msg('no manual activity to undo','bad');return;}
        refresh(res.row);el.remove();tr.classList.remove('open');drawer(tr);
      }).catch(e=>msg(e.message,'bad'));});
 
@@ -1082,19 +1100,53 @@ __SHEET__
    const n=rows.filter(d=>d.alerting&&!d.muted).length;
    document.title=(n?'('+n+') ':'')+BASE_TITLE;
  }
- setInterval(()=>{fetch('/api/status').then(r=>r.ok?r.json():null)
-   .then(rows=>{if(Array.isArray(rows))retitle(rows);}).catch(()=>{});},600000);
+ async function refreshRows(){
+   const res=await fetch('/api/status');
+   if(!res.ok)throw new Error('Could not refresh status');
+   const rows=await res.json();
+   const seen=new Set(rows.map(r=>r.id));
+   tb.querySelectorAll('tr.row').forEach(tr=>{
+     if(!seen.has(tr.id.slice(2))){
+       if(tr.classList.contains('open'))tr.nextElementSibling?.remove();
+       tr.remove();
+     }
+   });
+   for(const row of rows){
+     let tr=byId('t-'+row.id);
+     if(!tr){
+       tb.querySelector('.empty')?.closest('tr').remove();
+       tr=document.createElement('tr');tr.id='t-'+row.id;tr.className='row';tr.tabIndex=0;
+       tr.setAttribute('aria-expanded','false');
+       tr.innerHTML='<td class="s"></td><td class="nm"><a target="_blank" rel="noreferrer"></a><span class="m2"><span class="sw"></span><span class="q">unconfirmed</span></span></td>'
+         +'<td class="st"></td><td class="n"></td><td class="el"><div class="elm"></div><div class="meter"><i></i></div></td>';
+       tb.append(tr);
+     }
+     tr.dataset.row=JSON.stringify(row);paint(tr,row,true);
+     if(tr.classList.contains('open')){
+       const panel=tr.nextElementSibling;
+       panel.querySelector('.sched').innerHTML=schedule(row);
+       panel.querySelector('.qbInfo').innerHTML=qbInfo(row);
+       panel.querySelector('.d').style.setProperty('--c','var(--'+row.state+')');
+     }
+   }
+   if(!rows.length&&!tb.querySelector('.empty')){
+     tb.innerHTML='<tr><td colspan="5"><div class="empty">No trackers yet. Use + Add tracker or import from qBittorrent, Prowlarr or Jackett in Settings.</div></td></tr>';
+   }
+   updateLegend(rows);applyFilter(true);
+   return rows;
+ }
+ setInterval(()=>refreshRows().catch(()=>{}),600000);
 
  const legendEl=document.querySelector('.legend'),qin=document.getElementById('q'),
        nom=document.getElementById('nomatch');
  let fstate='';
  try{fstate=sessionStorage.getItem('idl_f')||'';qin.value=sessionStorage.getItem('idl_q')||'';}catch(_){}
  if(fstate&&!legendEl.querySelector('[data-f="'+fstate+'"]'))fstate='';
- function applyFilter(){
+ function applyFilter(keepDrawers=false){
    const q=qin.value.trim().toLowerCase();let shown=0,any=false;
    tb.querySelectorAll('tr.row').forEach(tr=>{any=true;
      const ok=(!fstate||tr.dataset.state===fstate)&&(!q||(tr.dataset.q||'').includes(q));
-     if(!ok&&tr.classList.contains('open')){const nx=tr.nextElementSibling;
+     if(!ok&&!keepDrawers&&tr.classList.contains('open')){const nx=tr.nextElementSibling;
        if(nx&&nx.classList.contains('drawer'))nx.remove();tr.classList.remove('open');}
      tr.classList.toggle('off',!ok);if(ok)shown++;});
    legendEl.classList.toggle('filtered',!!fstate);
@@ -1107,7 +1159,7 @@ __SHEET__
    fstate=c.dataset.f===fstate?'':c.dataset.f;applyFilter();});
  legendEl.addEventListener('keydown',e=>{
    if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-f]')){e.preventDefault();e.target.click();}});
- qin.addEventListener('input',applyFilter);
+ qin.addEventListener('input',()=>applyFilter());
  qin.addEventListener('keydown',e=>{if(e.key==='Escape'){qin.value='';applyFilter();qin.blur();}});
  document.getElementById('qclear').addEventListener('click',()=>{fstate='';qin.value='';applyFilter();});
 
@@ -1222,6 +1274,7 @@ __SHEET__
  const eachField=(root,fn)=>root.querySelectorAll('input,select').forEach(fn);
 
  const resetFields=root=>eachField(root,el=>{
+   if(el.closest('#qbList'))return;
    if(el.type==='checkbox'||el.type==='radio')el.checked=el.defaultChecked;
    else if(el.tagName==='SELECT')
      Array.from(el.options).forEach(o=>{o.selected=o.defaultSelected;});
@@ -1484,9 +1537,7 @@ __SHEET__
    setTimeout(()=>{if(setErr.textContent==='Saved')setErr.textContent='';},3000);
 
    try{
-     const rows=await (await fetch('/api/status')).json();
-     rows.forEach(row=>{const tr=document.getElementById('t-'+row.id);
-       if(tr){tr.dataset.row=JSON.stringify(row);paint(tr,row);}});
+     await refreshRows();
    }catch(e){/* the panel still saved; the table just repaints on next load */}
  });
 
@@ -1526,7 +1577,21 @@ __SHEET__
      setTimeout(()=>{if(apie.textContent==='New key generated')apie.textContent='';},4000);}
    catch(e){apie.className='e bad';apie.textContent=e.message;}});
 
- document.getElementById('s-script').addEventListener('click',event=>{
+ document.getElementById('s-script').addEventListener('click',async event=>{
+   const rotate=event.target.closest('#rotateToken');
+   if(rotate){
+     if(!confirm('Rotate the token? All installed scripts will stop reporting until reinstalled.'))return;
+     rotate.disabled=true;
+     const ske=byId('ske'); ske.className='e'; ske.textContent='';
+     try{
+       const {script_url}=await post('/api/token');
+       if(byId('cpjs'))byId('cpjs').dataset.u=script_url;
+       document.querySelectorAll('#s-script a.pri,#stale a.pri').forEach(a=>a.href=script_url);
+       ske.className='e good'; ske.textContent='Token rotated. Reinstall on each device.';
+     }catch(e){ske.textContent=e.message;}
+     finally{rotate.disabled=false;}
+     return;
+   }
    const cpjs=event.target.closest('#cpjs');if(!cpjs)return;
    const u=cpjs.dataset.u, done=()=>{const o=cpjs.textContent;
      cpjs.textContent='Copied';setTimeout(()=>cpjs.textContent=o,1600);};

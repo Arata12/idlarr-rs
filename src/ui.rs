@@ -84,7 +84,7 @@ fn rows_html(rows: &[V]) -> String {
         if yes(&r["muted"]) {
             icons.push_str("<span class='muted' title='Muted until state changes'>◌</span>");
         }
-        let hidden = if yes(&r["verified"]) || yes(&r["immune"]) {
+        let hidden = if yes(&r["verified"]) || state == "immune" {
             "display:none"
         } else {
             ""
@@ -93,6 +93,7 @@ fn rows_html(rows: &[V]) -> String {
             "id",
             "name",
             "host",
+            "extra_hosts",
             "url",
             "alias",
             "notes",
@@ -108,7 +109,7 @@ fn rows_html(rows: &[V]) -> String {
         let rank = logic::STATES.iter().position(|x| *x == state).unwrap();
         let left = r["days_left"].as_i64();
         let since = r["days_since"].as_i64();
-        let days = r["inactivity_days"].as_i64().unwrap();
+        let days = r["effective_limit"].as_i64().unwrap();
         let age = match since {
             None => "never".into(),
             Some(0) => "today".into(),
@@ -131,7 +132,7 @@ fn rows_html(rows: &[V]) -> String {
  <td class="s"></td><td class="nm"><a {href} target="_blank" rel="noreferrer">{name}</a>{icons}<span class="m2"><span class="sw">{}</span><span class="q" style="{hidden}">unconfirmed</span></span></td>
  <td class="st" title="{}">{label}</td><td class="n">{}<small>{unit}</small></td>
  <td class="el"><div class="elm">{age} · {days}d</div><div class="meter{}"><i style="--p:{}%"></i></div></td></tr>"#,
- left.map(|n|n.to_string()).unwrap_or_default(),esc(&r.to_string()),field("software"),field("reason"),left.map(|v|v.abs().to_string()).unwrap_or("—".into()),if yes(&r["immune"]){" none"}else{""},pct.max(3.)).unwrap();
+ left.map(|n|n.to_string()).unwrap_or_default(),esc(&r.to_string()),field("software"),field("reason"),left.map(|v|v.abs().to_string()).unwrap_or("—".into()),if state == "immune" {" none"}else{""},pct.max(3.)).unwrap();
     }
     out
 }
@@ -331,6 +332,15 @@ pub async fn dashboard(State(a): State<App>) -> Result<Html<String>> {
         ),
         ("QB_MIN", q["sync_minutes"].to_string()),
         (
+            "QB_ZERO",
+            if yes(&q["ignore_zero_downloaded"]) {
+                "checked"
+            } else {
+                ""
+            }
+            .into(),
+        ),
+        (
             "QB_LAST",
             if last.is_null() {
                 "Not synced yet".into()
@@ -351,7 +361,7 @@ pub async fn dashboard(State(a): State<App>) -> Result<Html<String>> {
             "HOSTS",
             cfg.trackers
                 .iter()
-                .filter(|t| !t.host.is_empty())
+                .filter(|t| !t.host.is_empty() || !t.extra_hosts.is_empty())
                 .count()
                 .to_string(),
         ),
